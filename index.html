@@ -104,6 +104,8 @@ a.mod:active,button.mod:active{transform:scale(.98)}
 .mod-i svg{width:36px;height:36px}
 .mod-s{position:absolute;top:16px;right:14px;width:18px;height:18px;color:var(--muted);opacity:.7}
 .mod-s svg{display:block;width:100%;height:100%}
+.conta-menu{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 12px}
+.conta-menu .nota{margin:0;min-width:0;overflow-wrap:anywhere}
 .mod b{font:800 clamp(.85rem,4.4vw,1.25rem)/1.1 var(--f-display);text-transform:uppercase;letter-spacing:0;white-space:nowrap}
 .mod small{font-size:.84rem;line-height:1.3;color:var(--muted)}
 .mod .chip{margin-top:auto;border-color:transparent;font-weight:700;color:var(--mc);background:var(--line);background:color-mix(in srgb,var(--mc) 12%,var(--surface))}
@@ -1125,7 +1127,8 @@ function vMenu(){
     mod('a','href="#inicio"','rebanho','Rebanho',(n?plural(n,'cabeça ativa','cabeças ativas'):'Nenhum animal ainda')+' · cadastro de animais, lotes, sanidade, cotação e relatórios')+
     (ehDono()?mod('a','href="#financeiro"','financeiro','Financeiro','Receitas e despesas da fazenda'+(function(){ var h0=hojeISO(), n=finLancs().filter(function(l){ return l.pago===false&&l.tipo==='despesa'&&(l.venc||l.d)<h0; }).length; return n?' · '+plural(n,'conta vencida','contas vencidas'):''; })())
       :mod('div','','financeiro','Financeiro','Só o dono da fazenda vê esta parte'))+
-    mod('a','href="#nutricao"','formulacoes','Nutrição','Insumos, estoque e trato de cada lote'+(function(){ var n=nutAvisos().length; return n?' · '+plural(n,'insumo pede atenção','insumos pedem atenção'):''; })())+'</div></section>';
+    mod('a','href="#nutricao"','formulacoes','Nutrição','Insumos, estoque e trato de cada lote'+(function(){ var n=nutAvisos().length; return n?' · '+plural(n,'insumo pede atenção','insumos pedem atenção'):''; })())+'</div></section>'+
+    (NUVEM?'<section class="conta-menu"><p class="nota">Conta: <b>'+E(NUVEM.estado().email||'')+'</b></p>'+btSair('min')+'</section>':'');
 }
 /* ===================== CRIA: indicadores, ficha da vaca e manejo reprodutivo ===================== */
 /* "Matriz exposta" = fêmea que estava na reprodução no período: no começo da estação de monta escolhida, ou há 12 meses.
@@ -3588,13 +3591,18 @@ function fSenha(){
     NUVEM.trocarSenha(v.nova).then(function(){ toast('Senha trocada.'); },function(e){ toast(NUVEM.erro(e),true); });
   }});
 }
+/* Botão Sair (dois toques: o segundo confirma). Aparece no menu inicial e na aba Relatórios. */
+function btSair(cls){
+  var n=NUVEM.estado().pendentes; Object.keys(S.fazPend||{}).forEach(function(i){ n+=S.fazPend[i]; });
+  return '<button type="button" class="btn sec'+(cls?' '+cls:'')+'" data-a="sair"'+(S.saindo?' disabled':'')+'>'+(S.saindo?'Saindo…':S.conf==='sair'?(n?'Confirmar: sair e perder '+plural(n,'registro')+(n===1?' não enviado':' não enviados'):'Confirmar: sair desta conta'):'Sair')+'</button>';
+}
 function contaHTML(){
-  var s=NUVEM.estado(), n=s.pendentes; Object.keys(S.fazPend||{}).forEach(function(i){ n+=S.fazPend[i]; });
+  var s=NUVEM.estado();
   return fazendasHTML()+'<section><h2>Conta e sincronização</h2><p class="nota"><b>'+E(s.fazenda?s.fazenda.nome:'')+'</b> · '+E(s.email)+'</p>'+
     '<p class="nota'+(s.expirada||s.disco?' alerta-txt':'')+'">'+E(NUVEM.texto())+(s.recusados?' '+plural(s.recusados,'registro')+(s.recusados===1?' não pôde ser enviado.':' não puderam ser enviados.'):'')+'</p>'+
     '<p class="nota">Os dados ficam guardados neste aparelho e no banco de dados da sua conta. Sem sinal, o aplicativo continua funcionando e envia tudo quando a internet voltar.</p>'+
     '<div class="acoes"><button type="button" class="btn sec" data-a="sincronizar">Sincronizar agora</button>'+(s.expirada?'<button type="button" class="btn sec" data-a="reentrar">Entrar de novo</button>':'')+
-    '<button type="button" class="btn sec" data-a="senha">Trocar senha</button><button type="button" class="btn sec" data-a="sair"'+(S.saindo?' disabled':'')+'>'+(S.saindo?'Saindo…':S.conf==='sair'?(n?'Confirmar: sair e perder '+plural(n,'registro')+(n===1?' não enviado':' não enviados'):'Confirmar: sair desta conta'):'Sair')+'</button></div></section>';
+    '<button type="button" class="btn sec" data-a="senha">Trocar senha</button>'+btSair()+'</div></section>';
 }
 function localHTML(){
   if(NUVEM) return contaHTML()+'<section><h2>Backup</h2>'+bkHTML()+'</section>';
