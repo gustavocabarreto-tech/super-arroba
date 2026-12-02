@@ -3799,25 +3799,57 @@ function gravarVarios(col,itens,okTxt){
   });
 }
 function faixaBrincos(v){
-  var a=String(v.de||'').trim(), b=String(v.ate||'').trim(), pre=String(v.prefixo||'').trim();
-  if(!a||!b) return {};
-  if(!/^\d+$/.test(a)||!/^\d+$/.test(b)) return {erro:'Nos campos de brinco inicial e final, digite só números. Letras vão no campo de prefixo.'};
-  if(a.length>15||b.length>15) return {erro:'Número de brinco longo demais. Use até 15 algarismos.'};
-  var i=parseInt(a,10), f=parseInt(b,10);
-  if(f<i) return {erro:'O brinco final precisa ser igual ou maior que o inicial.'};
-  if(f-i+1>MAX_VARIOS) return {erro:'Essa faixa tem '+(f-i+1)+' animais. O máximo por vez é '+MAX_VARIOS+'. Divida em duas ou mais faixas.'};
-  var larg=a.charAt(0)==='0'?a.length:0, l=[];
-  for(var n=i;n<=f;n++) l.push(pre+(larg?String(n).padStart(larg,'0'):String(n)));
+  var a=String(v.de||'').trim(), b=String(v.ate||'').trim(), pre=String(v.prefixo||'').trim(), lst=String(v.lista||'').trim();
+  var meia=(!a)!==(!b);
+  if(!lst&&(!a||!b)) return meia?{meia:true}:{};
+  var l=[], visto={}, erro='';
+  var trecho=function(x,y,faixa){
+    if(x.length>15||y.length>15){ erro='Número de brinco longo demais. Use até 15 algarismos.'; return; }
+    var i=parseInt(x,10), f=parseInt(y,10);
+    if(f<i){ erro=faixa?'O brinco final precisa ser igual ou maior que o inicial.':'Na lista, '+x+'-'+y+' está ao contrário: o segundo número precisa ser igual ou maior que o primeiro.'; return; }
+    if(f-i+1>MAX_VARIOS){ erro=(faixa?'Essa faixa tem ':'O trecho '+x+'-'+y+' tem ')+(f-i+1)+' animais. O máximo por vez é '+MAX_VARIOS+'. Divida em duas ou mais faixas.'; return; }
+    var larg=x.charAt(0)==='0'?x.length:0;
+    for(var n=i;n<=f;n++){ var tx=pre+(larg?String(n).padStart(larg,'0'):String(n)), k=chaveBrinco(tx); if(!visto[k]){ visto[k]=1; l.push({t:tx,n:n,g:larg}); } }
+  };
+  if(a&&b){
+    if(!/^\d+$/.test(a)||!/^\d+$/.test(b)) return {erro:'Nos campos de brinco inicial e final, digite só números. Letras vão no campo de prefixo.'};
+    trecho(a,b,true); if(erro) return {erro:erro};
+  }
+  if(lst){
+    var pcs=lst.replace(/\s+(?:a|at[eé])\s+/gi,'-').replace(/\s*[-–—]\s*/g,'-').split(/[\s,;]+/).filter(function(x){ return x; });
+    for(var j=0;j<pcs.length;j++){
+      var m=/^(\d+)(?:-(\d+))?$/.exec(pcs[j]);
+      if(!m) return {erro:'Na lista de brincos, use só números, vírgula e traço, como na impressora: 1-15, 17, 19, 23-40. Não deu para entender "'+pcs[j]+'". Letras vão no campo de prefixo.'};
+      trecho(m[1],m[2]||m[1],false); if(erro) return {erro:erro};
+      if(l.length>MAX_VARIOS) return {erro:'São mais de '+MAX_VARIOS+' animais ao todo. O máximo por vez é '+MAX_VARIOS+'. Cadastre em duas ou mais vezes.'};
+    }
+  }
+  if(l.length>MAX_VARIOS) return {erro:'São '+l.length+' animais ao todo. O máximo por vez é '+MAX_VARIOS+'. Cadastre em duas ou mais vezes.'};
   var usados={}; ativos().forEach(function(x){ usados[chaveBrinco(x.brinco)]=1; });
-  return {lista:l,novos:l.filter(function(x){return !usados[chaveBrinco(x)];}),repetidos:l.filter(function(x){return usados[chaveBrinco(x)];})};
+  var nv=l.filter(function(x){ return !usados[chaveBrinco(x.t)]; }), rp=l.filter(function(x){ return usados[chaveBrinco(x.t)]; }), txt=function(x){ return x.t; };
+  return {lista:l.map(txt),novos:nv.map(txt),repetidos:rp.map(txt),grupos:gruposBrincos(nv),meia:meia,temLista:!!lst};
+}
+/* Junta os brincos seguidos em trechos, para mostrar "1 a 15, 17, 19, 23 a 40". */
+function gruposBrincos(l){
+  var g=[];
+  l.forEach(function(x){ var u=g[g.length-1]; if(u&&u.g===x.g&&x.n===u.fim+1){ u.fim=x.n; u.ate=x.t; } else g.push({de:x.t,ate:x.t,fim:x.n,g:x.g}); });
+  return g;
+}
+/* Um trecho só: "do brinco 1 ao 15". Vários: "brincos 1 a 15, 17, 19, 23 a 40". */
+function textoBrincos(r){
+  var g=r.grupos;
+  if(g.length===1) return g[0].de===g[0].ate?', brinco '+g[0].de+'.':', do brinco '+g[0].de+' ao '+g[0].ate+'.';
+  var p=g.slice(0,12).map(function(x){ return x.de===x.ate?x.de:x.de+' a '+x.ate; });
+  return ': brincos '+p.join(', ')+(g.length>12?' e outros':'')+'.';
 }
 function fVarios(pre){
   pre=pre||{}; var h=hojeISO(), comp=function(v){return v.origem==='comprado';}, comSexo=function(v){ return !CATS[v.cat]||!CATS[v.cat].sexo; };
-  abrirForm({titulo:'Cadastrar vários animais',sub:'Para um grupo que chega junto: escolha a categoria e a faixa de brincos. Os dados abaixo valem para todos, e depois você ajusta cada animal na ficha dele.',botao:'Cadastrar todos',campos:[
+  abrirForm({titulo:'Cadastrar vários animais',sub:'Para um grupo que chega junto: escolha a categoria e os brincos. Brincos seguidos vão em "Do brinco" e "Até o brinco"; brincos fora de sequência vão na lista. Os dados abaixo valem para todos, e depois você ajusta cada animal na ficha dele.',botao:'Cadastrar todos',campos:[
     {id:'cat',rot:'Categoria',tipo:'seg',req:true,valor:pre.cat||'recria',ops:[['cria','Cria'],['recria','Recria'],['engorda','Engorda'],['matrizes','Matrizes'],['touros','Touros']]},
     {id:'sexo',rot:'Sexo',tipo:'seg',req:true,ops:[['M','Machos'],['F','Fêmeas']],se:comSexo,dica:'Para um grupo misto, cadastre os machos e as fêmeas em duas vezes.'},
-    {id:'de',rot:'Do brinco',req:true,modo:'numeric'},
-    {id:'ate',rot:'Até o brinco',req:true,modo:'numeric'},
+    {id:'de',rot:'Do brinco',modo:'numeric'},
+    {id:'ate',rot:'Até o brinco',modo:'numeric'},
+    {id:'lista',rot:'Brincos fora de sequência',tipo:'area',dica:'Como na impressora: números separados por vírgula e trechos com traço. Exemplo: 1-15, 17, 19, 23-40. Pode usar sozinha ou junto com a faixa acima.'},
     {id:'prefixo',rot:'Letras antes do número',dica:'Só se os seus brincos têm letras. Exemplo: B para B50, B51, B52.'},
     {id:'raca',rot:'Raça',tipo:'sel',opsFn:opRacas,ger:'racas'},
     {id:'lote',rot:'Lote',tipo:'sel',opsFn:function(){ return opLotes(); },valor:pre.loteId||'',ger:'lotes'},
@@ -3830,12 +3862,15 @@ function fVarios(pre){
     {id:'obs',rot:'Observações',tipo:'area'}
   ],aoMudar:function(v){
     var r=faixaBrincos(v); if(r.erro) return r.erro; if(!r.lista) return '';
-    var t=r.novos.length?('Serão cadastrados '+plural(r.novos.length,'animal','animais')+', do brinco '+r.novos[0]+' ao '+r.novos[r.novos.length-1]+'.'):'Todos os brincos dessa faixa já existem no rebanho ativo.';
+    var t=r.novos.length?('Serão cadastrados '+plural(r.novos.length,'animal','animais')+textoBrincos(r)):(r.temLista?'Todos esses brincos já existem no rebanho ativo.':'Todos os brincos dessa faixa já existem no rebanho ativo.');
+    if(r.meia) t+=' A faixa está pela metade: preencha "Do brinco" e "Até o brinco", ou apague o que sobrou.';
     if(r.repetidos.length&&r.novos.length) t+=' '+plural(r.repetidos.length,'brinco já existe e será pulado','brincos já existem e serão pulados')+': '+r.repetidos.slice(0,8).join(', ')+(r.repetidos.length>8?' e outros':'')+'.';
     return t;
   },aoSalvar:function(v){
-    var r=faixaBrincos(v); if(r.erro) return r.erro; if(!r.lista) return 'Informe o brinco inicial e o final.';
-    if(!r.novos.length) return 'Todos os brincos dessa faixa já existem no rebanho ativo.';
+    var r=faixaBrincos(v); if(r.erro) return r.erro;
+    if(r.meia) return 'A faixa está pela metade: preencha "Do brinco" e "Até o brinco", ou apague o que sobrou.';
+    if(!r.lista) return 'Informe os brincos: a faixa (do brinco, até o brinco) ou a lista de brincos fora de sequência.';
+    if(!r.novos.length) return r.temLista?'Todos esses brincos já existem no rebanho ativo.':'Todos os brincos dessa faixa já existem no rebanho ativo.';
     var c=CATS[v.cat], sexo=c.sexo||v.sexo, nasc=v.idade>0?somaDias(h,-Math.round(v.idade*30.44)):'', agora=new Date().toISOString();
     var itens=r.novos.map(function(b){
       var a={brinco:b,nome:'',sexo:sexo,raca:v.raca,nasc:nasc,origem:v.origem,maeId:'',paiId:'',paiNome:'',fase:c.fase,loteId:v.lote,loteDesde:v.lote?h:'',situacao:'ativo',obs:v.obs,pesagens:[],repro:[],hist:[],criado:agora};
