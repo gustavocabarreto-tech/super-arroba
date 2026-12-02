@@ -3151,6 +3151,7 @@ function arred(x,n){ var p=Math.pow(10,n); return Math.round(x*p)/p; }
 function cap(s){ s=String(s||''); return s.charAt(0).toUpperCase()+s.slice(1); }
 function mesesDe(dias){ return dias==null?null:arred(dias/30.44,1); }
 function noPeriodo(d,f){ return !!d&&(!f.de||d>=f.de)&&(!f.ate||d<=f.ate); }
+function numF(v){ if(v==null||String(v).trim()==='') return null; var n=parseFloat(String(v).replace(',','.')); return isNaN(n)?null:n; }
 function passa(a,f){
   if(f.lote&&a.loteId!==f.lote) return false;
   if(f.fase&&a.fase!==f.fase) return false;
@@ -3218,15 +3219,28 @@ var FDEF={
   fate:{rot:'Até',tipo:'data',pad:function(){ return hojeISO(); }},
   criterio:{rot:'Ratear por',pad:'cabeca',ops:function(){ return [['cabeca','Cabeça (número de animais)'],['peso','Peso (kg de cada lote)']]; }},
   pesoBase:{rot:'Qual peso usar',pad:'ultima',se:function(f){ return f.criterio==='peso'; },ops:function(){ return [['ultima','Última pesagem de cada animal'],['medio','Peso médio no período']]; }},
+  pesoDe:{rot:'Peso de (kg)',tipo:'num',un:'kg'},
+  pesoAte:{rot:'Peso até (kg)',tipo:'num',un:'kg'},
+  ultPeso:{rot:'Última pesagem',ops:function(){ return [['','Com qualquer data de pesagem'],['30','Sem pesagem há 30 dias ou mais'],['60','Sem pesagem há 60 dias ou mais'],['90','Sem pesagem há 90 dias ou mais'],['180','Sem pesagem há 180 dias ou mais'],['nunca','Nunca pesados']]; }},
+  gmdDe:{rot:'GMD de (kg/dia)',tipo:'num',un:'kg/dia'},
+  gmdAte:{rot:'GMD até (kg/dia)',tipo:'num',un:'kg/dia'},
+  sitRepro:{rot:'Situação da matriz',ops:function(){ return [['','Todas as situações'],['prenhe','Prenhes'],['vazia','Vazias'],['servida','Aguardando diagnóstico'],['parida','Paridas, sem nova cobertura'],['sem','Sem registro'],['falhou','Falharam (vazia ou muito tempo sem parir)']]; }},
+  prazoDose:{rot:'Mostrar',ops:function(){ return [['','Todas as doses pendentes'],['vencidas','Só as vencidas'],['7','Vencidas e as dos próximos 7 dias'],['15','Vencidas e as dos próximos 15 dias'],['30','Vencidas e as dos próximos 30 dias']]; }},
   produto:{rot:'Produto',ops:function(){ return [['','Todos os produtos']].concat(unicos(Array.from(S.manejos.values()).map(function(m){return m.produto;})).sort(ordTxt).map(function(x){return [x,x];})); }}
 };
 
 var REL=[
 {id:'resumo',grupo:'Rebanho',nome:'Indicadores gerais',filtros:[]},
-{id:'inventario',grupo:'Rebanho',nome:'Inventário do rebanho',filtros:['situacao','fase','lote','sexo','raca'],gerar:function(f){
+{id:'inventario',grupo:'Rebanho',nome:'Inventário do rebanho',filtros:['situacao','fase','lote','sexo','raca','pesoDe','pesoAte','ultPeso'],gerar:function(f){
+  var pd=numF(f.pesoDe), pa=numF(f.pesoAte), semDias=f.ultPeso==='nunca'?null:numF(f.ultPeso);
   var h=hojeISO(), l=Array.from(S.animais.values()).filter(function(a){return passa(a,f);}).sort(cmpBrinco).map(function(a){
     var g=calcGMD(a.pesagens), d=diasEntre(a.nasc,h);
     return {brinco:brTxt(a),nome:a.nome||'',cat:categoria(a),sexo:sexoTxt(a),raca:a.raca||'',nasc:a.nasc||'',idade:d!=null&&d>=0?Math.floor(d/30.44):null,lote:loteDe(a),mae:nomeMae(a),pai:nomePai(a),kg:g.ultimo?g.ultimo.kg:null,dkg:g.ultimo?g.ultimo.d:'',gmd:g.recente!=null?arred(g.recente,3):null,sit:sitTxt(a)};
+  }).filter(function(x){
+    if((pd!=null||pa!=null)&&(x.kg==null||(pd!=null&&x.kg<pd)||(pa!=null&&x.kg>pa))) return false;          // sem pesagem fica fora da faixa de peso
+    if(f.ultPeso==='nunca') return x.kg==null;
+    if(semDias!=null) return x.kg==null||diasEntre(x.dkg,h)>=semDias;          // quem nunca foi pesado também precisa de balança
+    return true;
   }), kgs=l.filter(function(x){return x.kg!=null;}).map(function(x){return x.kg;});
   return {cols:[C('brinco','Brinco'),C('nome','Nome'),C('cat','Categoria'),C('sexo','Sexo'),C('raca','Raça'),C('nasc','Nascimento','data'),C('idade','Idade (meses)','int'),C('lote','Lote'),C('mae','Mãe'),C('pai','Pai'),C('kg','Último peso (kg)','kg'),C('dkg','Data do peso','data'),C('gmd','Ganho recente (kg/dia)','d3'),C('sit','Situação')],linhas:l,
     resumo:[['Cabeças',nf(l.length,0)],['Peso médio',kgs.length?nf(media(kgs),1)+' kg':'sem pesagens']]};
@@ -3293,10 +3307,12 @@ var REL=[
     resumo:[['Matrizes com prenhez confirmada no prazo',String(l.length)]],
     nota:'Entram só as matrizes com prenhez confirmada. Parto previsto: 290 dias após a inseminação ou a cobertura. Dias negativos indicam parto atrasado.'};
 }},
-{id:'matrizes',grupo:'Reprodução',nome:'Situação reprodutiva das matrizes',filtros:['lote'],gerar:function(f){
-  var h=hojeISO(), l=matrizesAtivas(f).map(function(a){return linhaMatriz(a,h);}), n=function(c){ return String(l.filter(function(x){return x.cod===c;}).length); };
+{id:'matrizes',grupo:'Reprodução',nome:'Situação reprodutiva das matrizes',filtros:['lote','sitRepro'],gerar:function(f){
+  var h=hojeISO(), todas=matrizesAtivas(f).map(function(a){ var x=linhaMatriz(a,h); x.falhou=!!criaMatriz(a,null).falhou; return x; }), n=function(c){ return String(todas.filter(function(x){return x.cod===c;}).length); };
+  var l=!f.sitRepro?todas:todas.filter(function(x){ return f.sitRepro==='falhou'?x.falhou:x.cod===f.sitRepro; });
   return {cols:[C('mat','Matriz'),C('nome','Nome'),C('raca','Raça'),C('lote','Lote'),C('idade','Idade (meses)','int'),C('sit','Situação'),C('tserv','Serviço'),C('serv','Data do serviço','data'),C('touro','Touro ou sêmen'),C('diag','Diagnóstico','data'),C('met','Confirmação'),C('prev','Parto previsto','data'),C('ult','Último parto','data'),C('np','Partos','int')],linhas:l,
-    resumo:[['Matrizes',String(l.length)],['Prenhes',n('prenhe')],['Vazias',n('vazia')],['Aguardando diagnóstico',n('servida')],['Paridas, sem nova cobertura',n('parida')]]};
+    resumo:[['Matrizes',String(todas.length)],['Prenhes',n('prenhe')],['Vazias',n('vazia')],['Aguardando diagnóstico',n('servida')],['Paridas, sem nova cobertura',n('parida')]].concat(f.sitRepro?[['Na situação escolhida',String(l.length)]]:[]),
+    nota:f.sitRepro==='falhou'?'"Falhou" = vazia no último diagnóstico ou mais de 15 meses sem parir.':''};
 }},
 {id:'intervalo',grupo:'Reprodução',nome:'Intervalo entre partos por matriz',filtros:['lote','situacao'],gerar:function(f){
   var l=[], todos=[];
@@ -3307,6 +3323,7 @@ var REL=[
   l.sort(function(x,y){ return (y.med==null?-1:y.med)-(x.med==null?-1:x.med); });
   return {cols:[C('mat','Matriz'),C('lote','Lote'),C('np','Partos','int'),C('pri','Primeiro parto','data'),C('ult','Último parto','data'),C('uint','Último intervalo (dias)','int'),C('uintm','Último intervalo (meses)','d1'),C('med','Intervalo médio (dias)','int'),C('medm','Intervalo médio (meses)','d1')],linhas:l,
     resumo:[['Matrizes com parto registrado',String(l.length)],['Intervalo médio geral',todos.length?nf(media(todos)/30.44,1)+' meses ('+nf(media(todos),0)+' dias)':'ainda sem dois partos de uma mesma matriz']],
+    ordemTxt:['Da maior média para a menor. Matrizes com um parto só aparecem no fim, sem intervalo.',''],
     nota:'Da maior média para a menor. Matrizes com um parto só aparecem no fim, sem intervalo.'};
 }},
 {id:'semparir',grupo:'Reprodução',nome:'Vacas há mais de 12 meses sem parir',filtros:['meses','lote'],gerar:function(f){
@@ -3364,6 +3381,7 @@ var REL=[
   l.forEach(function(x,i){ x.pos=i+1; });
   return {cols:[C('pos','Posição','int'),C('mat','Matriz'),C('lote','Lote'),C('np','Partos','int'),C('nd','Desmamados','int'),C('kgAno','Kg de bezerro por ano','kg'),C('aj','Peso médio ajustado 240 dias (kg)','kg'),C('iep','Intervalo entre partos (meses)','d1'),C('da','Dias abertos','int'),C('ipp','Idade ao 1º parto (meses)','int'),C('sit','Situação'),C('alerta','Alerta')],linhas:l,
     resumo:[['Matrizes no ranking',String(l.length)],['Com alerta de falha',String(l.filter(function(x){ return /Falhou/.test(x.alerta); }).length)],['Com alerta de bezerro leve',String(l.filter(function(x){ return /leve/.test(x.alerta); }).length)],['Peso médio ajustado do rebanho (240 dias)',mAj!=null?nf(mAj,0)+' kg':'sem desmama lançada']],
+    ordemTxt:['Da melhor para a pior, pelos','A posição é pelos'],
     nota:'Da melhor para a pior, pelos kg de bezerro desmamado por ano desde o primeiro parto. "Falhou" = vazia no último diagnóstico ou mais de 15 meses sem parir. "Bezerro leve" = último desmamado abaixo de 85% da média do rebanho. Peso ajustado usa '+PN_PADRAO+' kg quando falta o peso ao nascer.'};
 }},
 {id:'portouro',grupo:'Reprodução',nome:'Prenhez por touro ou sêmen',filtros:['de','ate'],gerar:function(f){
@@ -3381,7 +3399,8 @@ var REL=[
     resumo:[['Serviços no período',String(ts)],['Com diagnóstico ou parto',String(td)],['Prenhez geral',td?nf(tp/td*100,0)+'%':'sem diagnóstico lançado']],
     nota:'Cada cobertura ou inseminação conta uma vez. O resultado é o diagnóstico (ou o parto) que veio depois dela, antes de outro serviço. Poucos serviços dão taxa pouco confiável.'};
 }},
-{id:'ganho',grupo:'Ganho de peso',nome:'Ganho de peso por brinco ou por lote',filtros:['de','ate','agrupar','lote','fase','sexo','situacao'],gerar:function(f){
+{id:'ganho',grupo:'Ganho de peso',nome:'Ganho de peso por brinco ou por lote',filtros:['de','ate','agrupar','lote','fase','sexo','situacao','gmdDe','gmdAte'],gerar:function(f){
+  var gd=numF(f.gmdDe), ga=numF(f.gmdAte), temFaixa=gd!=null||ga!=null, naFaixa=function(x){ return (gd==null||x.gmd>=gd)&&(ga==null||x.gmd<=ga); };
   var l=[];
   Array.from(S.animais.values()).filter(function(a){return passa(a,f);}).forEach(function(a){
     var p=ordData(a.pesagens).filter(function(x){ return x.kg>0&&noPeriodo(x.d,f); }); if(p.length<2) return;
@@ -3390,15 +3409,17 @@ var REL=[
   });
   var geral=l.length?media(l.map(function(x){return x.gmd;})):null;
   var resumo=[['Animais com duas pesagens ou mais no período',String(l.length)],['Ganho médio diário geral',geral!=null?nf(geral,3)+' kg/dia':'sem dados']];
-  var nota='Usa a primeira e a última pesagem de cada animal dentro do período. Do maior ganho para o menor.';
+  var nota='Usa a primeira e a última pesagem de cada animal dentro do período.'+(temFaixa?' A faixa de GMD (ganho médio diário) vale para '+(f.agrupar==='lote'?'a média de cada lote':'cada animal')+'; a média geral considera todos.':'')+' Do maior ganho para o menor.';
   if(f.agrupar==='lote'){
     var g={}; l.forEach(function(x){ (g[x.lote]=g[x.lote]||[]).push(x); });
     var m=function(v,k){ return media(v.map(function(x){return x[k];})); };
-    var ll=Object.keys(g).map(function(k){ var v=g[k]; return {lote:k,n:v.length,kgi:arred(m(v,'kgi'),1),kgf:arred(m(v,'kgf'),1),ganho:arred(m(v,'ganho'),1),gmd:arred(m(v,'gmd'),3),total:arred(v.reduce(function(s,x){return s+x.ganho;},0),1)}; }).sort(function(x,y){return y.gmd-x.gmd;});
-    return {cols:[C('lote','Lote'),C('n','Cabeças','int'),C('kgi','Peso médio inicial (kg)','kg'),C('kgf','Peso médio final (kg)','kg'),C('ganho','Ganho médio (kg)','kg'),C('gmd','Ganho médio diário (kg/dia)','d3'),C('total','Ganho total do lote (kg)','kg')],linhas:ll,resumo:resumo,nota:nota};
+    var ll=Object.keys(g).map(function(k){ var v=g[k]; return {lote:k,n:v.length,kgi:arred(m(v,'kgi'),1),kgf:arred(m(v,'kgf'),1),ganho:arred(m(v,'ganho'),1),gmd:arred(m(v,'gmd'),3),total:arred(v.reduce(function(s,x){return s+x.ganho;},0),1)}; }).sort(function(x,y){return y.gmd-x.gmd;}).filter(naFaixa);
+    if(temFaixa) resumo.push(['Lotes dentro da faixa de GMD',String(ll.length)]);
+    return {ordemTxt:[' Do maior ganho para o menor.',''],cols:[C('lote','Lote'),C('n','Cabeças','int'),C('kgi','Peso médio inicial (kg)','kg'),C('kgf','Peso médio final (kg)','kg'),C('ganho','Ganho médio (kg)','kg'),C('gmd','Ganho médio diário (kg/dia)','d3'),C('total','Ganho total do lote (kg)','kg')],linhas:ll,resumo:resumo,nota:nota};
   }
+  l=l.filter(naFaixa); if(temFaixa) resumo.push(['Animais dentro da faixa de GMD',String(l.length)]);
   l.sort(function(x,y){return y.gmd-x.gmd;});
-  return {cols:[C('brinco','Brinco'),C('cat','Categoria'),C('lote','Lote'),C('kgi','Peso inicial (kg)','kg'),C('di','Data inicial','data'),C('kgf','Peso final (kg)','kg'),C('df','Data final','data'),C('dias','Dias','int'),C('ganho','Ganho (kg)','kg'),C('gmd','Ganho médio diário (kg/dia)','d3')],linhas:l,resumo:resumo,nota:nota};
+  return {ordemTxt:[' Do maior ganho para o menor.',''],cols:[C('brinco','Brinco'),C('cat','Categoria'),C('lote','Lote'),C('kgi','Peso inicial (kg)','kg'),C('di','Data inicial','data'),C('kgf','Peso final (kg)','kg'),C('df','Data final','data'),C('dias','Dias','int'),C('ganho','Ganho (kg)','kg'),C('gmd','Ganho médio diário (kg/dia)','d3')],linhas:l,resumo:resumo,nota:nota};
 }},
 {id:'touros',grupo:'Ganho de peso',nome:'Pais: filhos mais pesados e mais leves',filtros:['medida','ordem'],gerar:function(f){
   var med=f.medida==='nascimento'?'nascimento':'desmama', l=progenie(chavePai,med,f.ordem), q=med==='desmama'?'à desmama':'ao nascer';
@@ -3423,9 +3444,24 @@ var REL=[
   return {cols:[C('d','Data','data'),C('tipo','Tipo'),C('produto','Produto'),C('dose','Dose'),C('alvo','Aplicado em'),C('n','Cabeças','int'),C('prox','Próxima dose','data'),C('car','Carência até','data'),C('obs','Observações')],linhas:l,
     resumo:[['Aplicações',String(l.length)],['Cabeças tratadas',String(l.reduce(function(s,x){return s+x.n;},0))]]};
 }},
-{id:'pendencias',grupo:'Sanidade',nome:'Próximas doses',filtros:['lote'],gerar:function(f){
+{id:'semaplicacao',grupo:'Sanidade',nome:'Animais sem aplicação no período',filtros:['de','ate','tipoSan','produto','lote','fase'],gerar:function(f){
+  var h=hojeISO(), feito={}, ult={};
+  S.manejos.forEach(function(m){
+    if((f.tipoSan&&m.tipo!==f.tipoSan)||(f.produto&&m.produto!==f.produto)) return;
+    var dentro=noPeriodo(m.d,f);
+    (m.animalIds||[]).forEach(function(id){ if(dentro) feito[id]=1; if(m.d&&(!ult[id]||m.d>ult[id].d)) ult[id]={d:m.d,produto:m.produto||''}; });
+  });
+  var base=ativos().filter(function(a){ return passa(a,{lote:f.lote,fase:f.fase}); }).sort(cmpBrinco);
+  var l=base.filter(function(a){ return !feito[a.id]; }).map(function(a){ var u=ult[a.id], d=diasEntre(a.nasc,h); return {brinco:brTxt(a),cat:categoria(a),lote:loteDe(a),idade:d!=null&&d>=0?Math.floor(d/30.44):null,ult:u?u.d:'',produto:u?u.produto:'',dias:u?diasEntre(u.d,h):null}; });
+  return {cols:[C('brinco','Brinco'),C('cat','Categoria'),C('lote','Lote'),C('idade','Idade (meses)','int'),C('ult','Última aplicação','data'),C('produto','Produto da última'),C('dias','Dias desde a última','int')],linhas:l,
+    resumo:[['Animais ativos considerados',String(base.length)],['Sem aplicação no período',String(l.length)],['Com aplicação no período',String(base.length-l.length)]],
+    nota:'Animais ativos que não entraram em nenhuma aplicação com esses filtros dentro do período. "Última aplicação" é a mais recente do tipo e do produto escolhidos, em qualquer data. Quem nasceu ou chegou depois do período também aparece: confira a idade.'};
+}},
+{id:'pendencias',grupo:'Sanidade',nome:'Próximas doses',filtros:['lote','prazoDose'],gerar:function(f){
+  var prazo=f.prazoDose==='vencidas'?-1:numF(f.prazoDose);
   var h=hojeISO(), l=Array.from(S.manejos.values()).filter(function(m){ return m.proxima&&!m.resolvida&&manejoNoLote(m,f.lote); }).map(function(m){
     var d=diasEntre(h,m.proxima); return {prox:m.proxima,dias:d,sit:d<0?'Vencida':d===0?'Vence hoje':'No prazo',produto:m.produto||'',tipo:TIPO_S[m.tipo]||'',alvo:alvoCurto(m),n:(m.animalIds||[]).length,ult:m.d}; })
+    .filter(function(x){ return prazo==null||(x.dias!=null&&(prazo<0?x.dias<0:x.dias<=prazo)); })
     .sort(function(x,y){ return x.prox<y.prox?-1:x.prox>y.prox?1:0; });
   return {cols:[C('prox','Próxima dose','data'),C('dias','Dias para vencer','int'),C('sit','Situação'),C('produto','Produto'),C('tipo','Tipo'),C('alvo','Aplicar em'),C('n','Cabeças','int'),C('ult','Última aplicação','data')],linhas:l,
     resumo:[['Doses pendentes',String(l.length)],['Vencidas',String(l.filter(function(x){return x.dias<0;}).length)]]};
@@ -3459,6 +3495,43 @@ function lerTela(){
 function guardarTela(){
   try{ var t=JSON.stringify({rel:S.rel,finRel:S.finRel||null,finPer:S.finPer||null,criaPer:S.criaPer||''}); if(t!==telaTxt){ telaTxt=t; sessionStorage.setItem(chaveTela(),t); } }catch(e){}
 }
+/* ----- Ordem e quantidade de linhas escolhidas na tela. Valem para qualquer relatório do rebanho e saem iguais no PDF e no Excel.
+   Ficam junto dos filtros (ord = coluna, sent = sentido, top = quantas linhas), por isso também são lembradas quando a página recarrega.
+   Os relatórios do financeiro ficam de fora: o livro-caixa tem saldo corrido e precisa seguir a data. ----- */
+var TOPS=['10','20','50','100'];
+function sentOps(c){ return c.tipo==='txt'?[['asc','A a Z'],['desc','Z a A']]:c.tipo==='data'?[['desc','Mais recente primeiro'],['asc','Mais antiga primeiro']]:[['desc','Maior primeiro'],['asc','Menor primeiro']]; }
+function relOrdem(res){
+  if(relFin()) return null;
+  var e=relEst().f, c=res.cols.filter(function(x){ return x.k===e.ord; })[0]; if(!c) return null;
+  return {col:c,sent:e.sent==='asc'||e.sent==='desc'?e.sent:(c.tipo==='txt'?'asc':'desc')};
+}
+function relGerar(r,f){
+  var res=r.gerar(f); if(relFin()) return res;
+  var o=relOrdem(res), vazio=function(v){ return v==null||v===''; };
+  if(o){
+    var k=o.col.k, s=o.sent==='asc'?1:-1, cmp=o.col.tipo==='txt'?ordTxt:o.col.tipo==='data'?function(a,b){ return a<b?-1:a>b?1:0; }:function(a,b){ return a-b; };
+    res.linhas=res.linhas.map(function(l,i){ return {l:l,i:i}; }).sort(function(x,y){          // quem não tem o dado fica sempre no fim
+      var a=x.l[k], b=y.l[k], va=vazio(a), vb=vazio(b); if(va||vb) return va&&vb?x.i-y.i:va?1:-1;
+      return s*cmp(a,b)||x.i-y.i;
+    }).map(function(x){ return x.l; });
+    if(res.ordemTxt) res.nota=String(res.nota||'').replace(res.ordemTxt[0],res.ordemTxt[1]).trim();
+    res.ordem='Ordem: '+o.col.t+', '+sentOps(o.col).filter(function(x){ return x[0]===o.sent; })[0][1].toLowerCase();
+  }
+  var top=String(relEst().f.top||''), n=parseInt(top,10);
+  if(TOPS.indexOf(top)>=0&&res.linhas.length>n){
+    res.total=res.linhas.length; res.linhas=res.linhas.slice(0,n);
+    res.nota=(res.nota?res.nota+' ':'')+'Mostrando só as '+n+' primeiras linhas de '+res.total+'; os totais consideram todas.';
+    res.ordem=(res.ordem?res.ordem+' · ':'')+'Só as '+n+' primeiras linhas';
+  }
+  return res;
+}
+function ordHTML(res){
+  var e=relEst().f, o=relOrdem(res);
+  var sel=function(k,rot,ops,v){ return '<div class="campo"><label for="rf-'+k+'">'+rot+'</label><select id="rf-'+k+'" data-rf="'+k+'">'+ops.map(function(x){ return '<option value="'+E(x[0])+'"'+(String(x[0])===String(v)?' selected':'')+'>'+E(x[1])+'</option>'; }).join('')+'</select></div>'; };
+  return sel('ord','Ordenar por',[['','Ordem do relatório']].concat(res.cols.map(function(c){ return [c.k,c.t]; })),o?o.col.k:'')+
+    (o?sel('sent','Sentido',sentOps(o.col),o.sent):'')+
+    sel('top','Quantas linhas',[['','Todas as linhas']].concat(TOPS.map(function(n){ return [n,'Só as '+n+' primeiras']; })),TOPS.indexOf(String(e.top))>=0?e.top:'');
+}
 function filtrosDe(r){
   var f={};
   r.filtros.forEach(function(k){
@@ -3468,7 +3541,7 @@ function filtrosDe(r){
   });
   return f;
 }
-function filtrosTxt(r,f){ return filtrosVis(r,f).map(function(k){ var d=FDEF[k], v=f[k]; if(d.tipo==='data') return d.rot+': '+(v?fmtData(v):'sem limite'); var o=d.ops().filter(function(x){return String(x[0])===String(v);})[0]; return d.rot+': '+(o?o[1]:v); }).join(' · '); }
+function filtrosTxt(r,f){ return filtrosVis(r,f).map(function(k){ var d=FDEF[k], v=f[k]; if(d.tipo==='data') return d.rot+': '+(v?fmtData(v):'sem limite'); if(d.tipo==='num') return numF(v)==null?'':d.rot+': '+String(v).replace('.',','); var o=d.ops().filter(function(x){return String(x[0])===String(v);})[0]; return d.rot+': '+(o?o[1]:v); }).filter(function(x){ return x; }).join(' · '); }
 function fmtCel(v,tipo){
   if(v==null||v==='') return '';
   if(tipo==='int') return nf(v,0);
@@ -3483,6 +3556,7 @@ function fmtCel(v,tipo){
 function filtroHTML(k,v){
   var d=FDEF[k], id='rf-'+k;
   if(d.tipo==='data') return '<div class="campo"><label for="'+id+'">'+E(d.rot)+'</label><input type="date" id="'+id+'" data-rf="'+k+'" value="'+E(v)+'"></div>';
+  if(d.tipo==='num') return '<div class="campo"><label for="'+id+'">'+E(d.rot)+'</label><input type="text" inputmode="decimal" autocomplete="off" id="'+id+'" data-rf="'+k+'" value="'+E(v)+'" placeholder="sem limite"></div>';
   return '<div class="campo"><label for="'+id+'">'+E(d.rot)+'</label><select id="'+id+'" data-rf="'+k+'">'+d.ops().map(function(o){ return '<option value="'+E(o[0])+'"'+(String(o[0])===String(v)?' selected':'')+'>'+E(o[1])+'</option>'; }).join('')+'</select></div>';
 }
 function tabelaHTML(res){
@@ -3613,10 +3687,10 @@ function vRelatorios(){
   REL.forEach(function(x){ if(grupos.indexOf(x.grupo)<0) grupos.push(x.grupo); });
   var h='<section><label class="rot" for="rel">Relatório</label><select id="rel" class="busca">'+grupos.map(function(g){ return '<optgroup label="'+E(g)+'">'+REL.filter(function(x){return x.grupo===g;}).map(function(x){ return '<option value="'+x.id+'"'+(x.id===r.id?' selected':'')+'>'+E(x.nome)+'</option>'; }).join('')+'</optgroup>'; }).join('')+'</select>';
   if(!r.gerar) return h+'</section>'+resumoHTML()+localHTML();
-  var f=filtrosDe(r), res=r.gerar(f);
-  if(r.filtros.length) h+='<div class="rf">'+filtrosVis(r,f).map(function(k){ return filtroHTML(k,f[k]); }).join('')+'</div>';
+  var f=filtrosDe(r), res=relGerar(r,f);
+  h+='<div class="rf">'+filtrosVis(r,f).map(function(k){ return filtroHTML(k,f[k]); }).join('')+ordHTML(res)+'</div>';
   h+='<div class="acoes"><button type="button" class="btn" data-a="rel-pdf">Baixar PDF</button><button type="button" class="btn sec" data-a="rel-xlsx">Baixar Excel</button></div></section>';
-  h+='<section><h2>'+E(r.nome)+' <span>'+plural(res.linhas.length,'linha')+'</span></h2>'+tabelaHTML(res);
+  h+='<section><h2>'+E(r.nome)+' <span>'+plural(res.linhas.length,'linha')+(res.total?' de '+res.total:'')+'</span></h2>'+tabelaHTML(res);
   if(res.resumo&&res.resumo.length) h+='<dl class="tab">'+res.resumo.map(function(x){ return '<div><dt>'+E(x[0])+'</dt><dd>'+E(x[1])+'</dd></div>'; }).join('')+'</dl>';
   if(res.nota) h+='<p class="nota">'+E(res.nota)+'</p>';
   return h+'</section>'+localHTML();
@@ -3768,14 +3842,14 @@ function salvarArquivo(nome,bytes,mime){
 }
 function baixarRelatorio(fmt){
   var r=relAtual(); if(!r.gerar) return;
-  var f=filtrosDe(r), res=r.gerar(f), d=new Date();
+  var f=filtrosDe(r), res=relGerar(r,f), d=new Date();
   if(!res.linhas.length){ toast('O relatório está vazio com esses filtros.',true); return; }
-  var info={titulo:r.nome,filtros:filtrosTxt(r,f),gerado:'Gerado em '+fmtData(hojeISO())+' às '+String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0'),res:res};
+  var info={titulo:r.nome,filtros:[filtrosTxt(r,f),res.ordem].filter(function(x){ return x; }).join(' · '),gerado:'Gerado em '+fmtData(hojeISO())+' às '+String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0'),res:res};
   // nome sem acentos: alguns sistemas trocam nomes acentuados por um nome genérico ao baixar
   var nome='SUPER@ '+r.nome.normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^A-Za-z0-9 ]/g,' ').replace(/\s+/g,' ').trim()+' '+hojeISO()+'.'+fmt;
   salvarArquivo(nome,fmt==='pdf'?gerarPDF(info):gerarXLSX(info),fmt==='pdf'?'application/pdf':'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
 }
-if(window.__TESTE) window.__rel={REL:REL,FREL:FREL,bkPlano:bkPlano,gerarPDF:gerarPDF,gerarXLSX:gerarXLSX,filtrosDe:filtrosDe,filtrosTxt:filtrosTxt,S:S,vistas:{inicio:vInicio,animais:vAnimais,lotes:vLotes,sanidade:vSanidade,cotacao:vCotacao,relatorios:vRelatorios},esperas:function(a,b){ ESPERA_LENTO=a; ESPERA_REDE=b; },chaveBrinco:chaveBrinco};
+if(window.__TESTE) window.__rel={relGerar:relGerar,REL:REL,FREL:FREL,bkPlano:bkPlano,gerarPDF:gerarPDF,gerarXLSX:gerarXLSX,filtrosDe:filtrosDe,filtrosTxt:filtrosTxt,S:S,vistas:{inicio:vInicio,animais:vAnimais,lotes:vLotes,sanidade:vSanidade,cotacao:vCotacao,relatorios:vRelatorios},esperas:function(a,b){ ESPERA_LENTO=a; ESPERA_REDE=b; },chaveBrinco:chaveBrinco};
 
 /* ===================== VÁRIOS ANIMAIS DE UMA VEZ ===================== */
 var MAX_VARIOS=500;
@@ -4017,7 +4091,7 @@ document.addEventListener('change',function(ev){
   if(t.id==='rel'){ S.rel={id:t.value,f:{}}; agendar(); return; }
   if(t.id==='frel'){ S.finRel={id:t.value,f:{}}; agendar(); return; }
   if(t.id==='cria-per'){ S.criaPer=t.value; agendar(); return; }
-  if(t.getAttribute&&t.getAttribute('data-rf')){ relEst().f[t.getAttribute('data-rf')]=t.value; agendar(); return; }
+  if(t.getAttribute&&t.getAttribute('data-rf')){ var rk=t.getAttribute('data-rf'); relEst().f[rk]=t.value; if(rk==='ord') delete relEst().f.sent; agendar(); return; }
   if(t.id==='arq'&&BK&&t.files&&t.files[0]){
     var fr=new FileReader();
     fr.onload=function(){ var lido=null; try{ lido=bkLer(String(fr.result)); }catch(e){ toast('Este arquivo não é um backup do SUPER@.',true); } t.value=''; if(lido) fImportar(lido); };
