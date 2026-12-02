@@ -6,13 +6,11 @@ Aplicativo de controle de gado de corte (cria, recria e engorda; animal por brin
 - **Dados:** guardados no aparelho (IndexedDB) e sincronizados com a conta do produtor (Supabase). O app funciona sem sinal e envia o que falta quando a internet volta.
 - **Segurança:** a chave que aparece no código é a chave pública (`sb_publishable_…`) do Supabase; o acesso aos dados é protegido por regras de segurança no banco (RLS) e por login.
 
-## Como publicar (GitHub Pages)
+## Endereço do app
 
-1. No repositório, abra **Settings → Pages**.
-2. Em **Build and deployment**, escolha **Deploy from a branch**, branch `main`, pasta `/ (root)`.
-3. O endereço do app aparece na mesma tela, no formato `https://<usuario>.github.io/super-arroba/`.
+https://gustavocabarreto-tech.github.io/super-arroba/
 
-Para atualizar o app, basta substituir o `index.html`.
+O site é publicado pelo GitHub Pages a partir da branch `main` (pasta raiz). Para atualizar o app, basta substituir o `index.html`; o endereço continua o mesmo.
 
 ## Créditos
 
