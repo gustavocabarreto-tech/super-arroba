@@ -771,7 +771,15 @@ function paramsFaz(d){ var a=d.area==null||d.area===''?null:d.area; return {p_no
 function limparLocal(id){
   return Promise.all([lerPrefixo('d|'+id+'|'),lerPrefixo('q|'+id+'|')]).then(function(r){ var ops=[['m|cursor|'+id,undefined],['m|ok|'+id,undefined]]; r[0].concat(r[1]).forEach(function(p){ ops.push([p[0],undefined]); }); return gravarKV(ops); });
 }
-api.fazendas=function(){ return rpc('minhas_fazendas',{}).then(function(l){ l=Array.isArray(l)?l:[]; gravarKV([['m|fazs',l]]).catch(function(){}); return l; }); };
+/* A lista de fazendas chegou do servidor: se a fazenda aberta mudou de nome, município ou área (editada em outro aparelho ou em outra aba),
+   o que está guardado aqui acompanha, e o nome ao lado da marca é atualizado. Sem isto o aparelho ficava com o nome antigo até trocar de fazenda. */
+function conferirAberta(l){
+  if(!faz) return; var f=l.filter(function(x){ return x&&x.id===faz.id; })[0]; if(!f||!f.nome) return;
+  var m=f.municipio||'', ar=f.area_ha==null||f.area_ha===''?null:Number(f.area_ha), arAt=faz.area_ha==null||faz.area_ha===''?null:Number(faz.area_ha);
+  if(f.nome===faz.nome&&m===(faz.municipio||'')&&ar===arAt) return;
+  faz.nome=f.nome; faz.municipio=m; faz.area_ha=ar; gravarKV([['m|faz',faz]]).catch(function(){}); avisar();
+}
+api.fazendas=function(){ return rpc('minhas_fazendas',{}).then(function(l){ l=Array.isArray(l)?l:[]; gravarKV([['m|fazs',l]]).catch(function(){}); try{ conferirAberta(l); }catch(e){} return l; }); };
 api.fazendasGuardadas=function(){ return ler('m|fazs').then(function(l){ return Array.isArray(l)?l:[]; },function(){ return []; }); };          // última lista recebida: serve sem sinal
 api.outrasPendentes=function(){          // registros ainda não enviados de fazendas que não estão abertas agora: {idDaFazenda: quantos}
   return lerPrefixo('q|').then(function(r){ var o={}; r.forEach(function(p){ var id=p[0].split('|')[1]; if(id&&(!faz||id!==faz.id)) o[id]=(o[id]||0)+1; }); return o; },function(){ return {}; }); };
