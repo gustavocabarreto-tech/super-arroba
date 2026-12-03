@@ -3309,7 +3309,7 @@ var REL=[
       [C('n','Cabeças','int'),C('pes','Com peso','int'),C('kg','Peso vivo (kg)','kg'),C('medio','Peso médio (kg)','kg'),C('carc','Carcaça (kg)','kg'),C('arr','Arrobas','d1'),C('valor','Valor','brl')]);
     linhas=invGrupos(l,por).map(function(g){ var x={nome:g.nome,n:g.n,pes:g.pesados,kg:g.pesados?g.kg:null,medio:g.pesados?arred(g.kg/g.pesados,1):null,carc:g.pesados?arred(g.kg*RENDIMENTO,1):null,arr:g.pesados?arred(arrobas(g.kg),1):null,valor:g.avaliados?g.valor:null}; if(por==='preco') x.preco=c.precos[g.k]; return x; });
   }
-  return {cols:cols,linhas:linhas,
+  return {cols:cols,linhas:linhas,desempate:'valor',
     resumo:[['Valor total',brl(t.valor)],['Cabeças ativas',nf(t.n,0)],['Cabeças avaliadas',nf(t.avaliados,0)],['Peso vivo total',nf(t.kg,0)+' kg'],['Carcaça (50% do peso vivo)',nf(t.kg*RENDIMENTO,0)+' kg, ou '+nf(arrobas(t.kg),1)+' @']]
       .concat(t.semPeso?[['Sem pesagem (fora do valor)',nf(t.semPeso,0)]]:[],t.semPreco?[['Em categoria sem preço (fora do valor)',nf(t.semPreco,0)]]:[]),
     nota:'Valor de cada animal = último peso × 50% (carcaça) × preço por kg da categoria. Cotação'+(c.d?' de '+fmtData(c.d):'')+', por kg de carcaça: '+COT.map(function(x){ return x[1]+' '+(c.precos[x[0]]!=null?brl(c.precos[x[0]]):'sem preço')+' ('+x[2]+')'; }).join('; ')+'.'};
@@ -3525,12 +3525,19 @@ function relGerar(r,f){
   var o=relOrdem(res), vazio=function(v){ return v==null||v===''; };
   if(o){
     var k=o.col.k, s=o.sent==='asc'?1:-1, cmp=o.col.tipo==='txt'?ordTxt:o.col.tipo==='data'?function(a,b){ return a<b?-1:a>b?1:0; }:function(a,b){ return a-b; };
+    var dk=res.desempate&&res.desempate!==k&&res.cols.filter(function(c){ return c.k===res.desempate; })[0];          // coluna de número que decide quando a escolhida empata
+    var desempata=function(x,y){ if(!dk) return 0; var a=x.l[dk.k], b=y.l[dk.k]; return vazio(a)||vazio(b)?(vazio(a)?(vazio(b)?0:1):-1):s*(a-b); };
     res.linhas=res.linhas.map(function(l,i){ return {l:l,i:i}; }).sort(function(x,y){          // quem não tem o dado fica sempre no fim
       var a=x.l[k], b=y.l[k], va=vazio(a), vb=vazio(b); if(va||vb) return va&&vb?x.i-y.i:va?1:-1;
-      return s*cmp(a,b)||x.i-y.i;
+      return s*cmp(a,b)||desempata(x,y)||x.i-y.i;
     }).map(function(x){ return x.l; });
+    var cheios=res.linhas.map(function(l){ return l[k]; }).filter(function(v){ return !vazio(v); });
+    if(cheios.length>1&&cheios.every(function(v){ return cmp(v,cheios[0])===0; })){          // a coluna escolhida é igual em todas as linhas: diz o que decidiu a ordem
+      res.aviso='Todas as linhas têm o mesmo valor em "'+o.col.t+'"; '+(dk?'a ordem seguiu a coluna "'+dk.t+'".':'a ordem ficou a do relatório. Escolha outra coluna em "Ordenar por".');
+    }
     if(res.ordemTxt) res.nota=String(res.nota||'').replace(res.ordemTxt[0],res.ordemTxt[1]).trim();
     res.ordem='Ordem: '+o.col.t+', '+sentOps(o.col).filter(function(x){ return x[0]===o.sent; })[0][1].toLowerCase();
+    if(res.aviso) res.nota=res.aviso+(res.nota?' '+res.nota:'');
   }
   var top=String(relEst().f.top||''), n=parseInt(top,10);
   if(TOPS.indexOf(top)>=0&&res.linhas.length>n){
@@ -3811,6 +3818,7 @@ function gerarPDF(info){
   var alt=fs*1.8, altCab=cab.some(function(l){return l.length>1;})?fs*2.9:alt, pags=[], pg=null, y=0, n2=function(x){ return x.toFixed(2); };
   var T=function(s,x,yy,tam,neg,cinza){ pg.push((cinza?'0.38 g ':'0 g ')+'BT /F'+(neg?2:1)+' '+n2(tam)+' Tf 1 0 0 1 '+n2(x)+' '+n2(yy)+' Tm ('+pdfTxt(s)+') Tj ET\n'); };
   var corta=function(s,max,tam,neg){ s=String(s); if(lw(s,tam,neg)<=max+0.05) return s; while(s.length>1&&lw(s+'...',tam,neg)>max) s=s.slice(0,-1); return s+'...'; };
+  var linhasDe=function(s,max,tam){ var o=[], a=''; String(s).split(' ').forEach(function(w){ var t2=a?a+' '+w:w; if(a&&lw(t2,tam)>max){ o.push(a); a=w; } else a=t2; }); if(a) o.push(a); return o.map(function(x){ return corta(x,max,tam); }); };
   var cabecalho=function(){
     pg.push('0.957 0.761 0.051 rg '+n2(M)+' '+n2(y-altCab)+' '+n2(soma)+' '+n2(altCab)+' re f\n');
     var x=M; cols.forEach(function(c,i){ var ls=cab[i]; ls.forEach(function(l,j){ var t=corta(l,larg[i]-2*pad,fs,true), w=lw(t,fs,true), by=ls.length>1?y-fs*1.15-j*fs*1.12:y-altCab/2-fs*0.33; T(t,dir(c)?x+larg[i]-pad-w:x+pad,by,fs,true); }); x+=larg[i]; });
@@ -3818,7 +3826,7 @@ function gerarPDF(info){
   };
   var pagina=function(comCab){
     pg=[]; pags.push(pg); y=PH-M;
-    if(pags.length===1){ T('SUPER@  ·  '+info.titulo,M,y-13,14,true); T(corta(info.filtros||'Sem filtros',util,8.5),M,y-28,8.5,false,true); T(info.gerado,M,y-40,8,false,true); y-=52; }
+    if(pags.length===1){ T('SUPER@  ·  '+info.titulo,M,y-13,14,true); var fl=linhasDe(info.filtros||'Sem filtros',util,8.5), fy=y-28; fl.forEach(function(x){ T(x,M,fy,8.5,false,true); fy-=11; }); T(info.gerado,M,fy-1,8,false,true); y-=52+(fl.length-1)*11; }
     if(comCab) cabecalho();
   };
   pagina(true);
@@ -3831,7 +3839,7 @@ function gerarPDF(info){
     if(y-(res.resumo.length*13+18)<M+16) pagina(false);
     y-=18; res.resumo.forEach(function(r){ T(r[0]+':',M,y,9,true); T(String(r[1]),M+lw(r[0]+':',9,true)+6,y,9); y-=13; });
   }
-  if(res.nota){ if(y-20<M+16) pagina(false); y-=12; T(corta(res.nota,util,8),M,y,8,false,true); }
+  if(res.nota){ var nl=linhasDe(res.nota,util,8); if(y-(10+nl.length*10)<M+16) pagina(false); y-=12; nl.forEach(function(x,i){ if(i) y-=10; T(x,M,y,8,false,true); }); }
   pags.forEach(function(p,i){ pg=p; T('SUPER@  ·  '+info.titulo,M,M-14,7.5,false,true); var s='Página '+(i+1)+' de '+pags.length; T(s,PW-M-lw(s,7.5),M-14,7.5,false,true); });
   var objs=[], kids=[], i;
   objs[1]='<</Type/Catalog/Pages 2 0 R>>';
