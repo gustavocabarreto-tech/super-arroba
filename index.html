@@ -158,6 +158,10 @@ button.linha:hover{background:color-mix(in srgb,var(--ink) 5%,transparent)}
 .l-num .neg{color:var(--crit)}
 .l-num .vl{color:var(--ink);font-weight:700}
 .soma-lista{margin:0 0 8px;font-size:.9rem;color:var(--muted)}
+.soma-rola{overflow-x:auto;margin:0 0 8px}
+.soma-sexo{font-size:.92rem}.soma-sexo caption{text-align:left;font-size:.84rem;color:var(--muted);padding:0 0 4px}.soma-sexo th,.soma-sexo td{padding:7px 10px;white-space:nowrap}.soma-sexo tbody th{font-weight:400;text-align:left}
+@media (max-width:480px){.soma-sexo{font-size:.84rem}.soma-sexo th,.soma-sexo td{padding:7px 6px}}
+.so-leitor{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 .soma-lista b{color:var(--ink);font-variant-numeric:tabular-nums}
 .chips{display:flex;flex-wrap:wrap;gap:6px}
 .chip{display:inline-flex;align-items:center;padding:2px 8px;border-radius:99px;border:1px solid var(--line);font-size:.8rem;line-height:1.3;white-space:nowrap}
@@ -2578,6 +2582,24 @@ function listaFiltrada(){
     return true;
   }).sort(cmpBrinco);
 }
+function somaLista(l){          // cabeças, peso (última pesagem) e valor (cotação) da lista, separados por sexo
+  var pr=cotacao().precos, z=function(){ return {n:0,kg:0,pesados:0,valor:0,avaliados:0}; }, r={m:z(),f:z(),t:z()};
+  l.forEach(function(a){
+    var g=calcGMD(a.pesagens), v=valorAnimal(a,pr);
+    [a.sexo==='M'?r.m:r.f,r.t].forEach(function(x){ x.n++; if(g.ultimo){ x.kg+=g.ultimo.kg; x.pesados++; } if(v!=null){ x.valor+=v; x.avaliados++; } });
+  });
+  ['m','f','t'].forEach(function(k){ r[k].valor=arred(r[k].valor,2); });
+  return r;
+}
+function somaListaHTML(l){
+  var r=somaLista(l), comValor=r.t.avaliados>0, semP=r.t.n-r.t.pesados, semV=r.t.pesados-r.t.avaliados;
+  var linha=function(rot,x,tag){ return '<tr><'+tag+(tag==='th'?' scope="row"':'')+'>'+rot+'</'+tag+'><td>'+nf(x.n)+'</td><td>'+(x.pesados?nf(x.kg,0):'—')+'</td>'+(comValor?'<td>'+(x.avaliados?nf(x.valor,2):'—')+'</td>':'')+'</tr>'; };
+  var h='<div class="soma-rola"><table class="soma-sexo"><caption>Nesta lista</caption><thead><tr><th scope="col"><span class="so-leitor">Sexo</span></th><th scope="col">Cabeças</th><th scope="col">Peso (kg)</th>'+(comValor?'<th scope="col">Valor (R$)</th>':'')+'</tr></thead><tbody>'+
+    (r.m.n?linha('Machos',r.m,'th'):'')+(r.f.n?linha('Fêmeas',r.f,'th'):'')+'</tbody><tfoot>'+linha('Total',r.t,'td')+'</tfoot></table></div>', obs=[];
+  if(semP) obs.push(plural(semP,'animal sem pesagem','animais sem pesagem')+' ('+[r.m.n-r.m.pesados?plural(r.m.n-r.m.pesados,'macho'):'',r.f.n-r.f.pesados?plural(r.f.n-r.f.pesados,'fêmea'):''].filter(Boolean).join(' e ')+'): '+(semP===1?'conta':'contam')+' nas cabeças, mas não no peso'+(comValor?' nem no valor':'')+'.');
+  if(comValor&&semV) obs.push(plural(semV,'animal pesado sem preço na cotação','animais pesados sem preço na cotação')+': fora do valor.');
+  return h+(obs.length?'<p class="soma-lista">'+obs.join(' ')+'</p>':'');
+}
 function vAnimais(){
   if(S.filtro==='reproducao') S.filtro='matrizes';
   if(S.filtroLote&&!S.lotes.get(S.filtroLote)) S.filtroLote='';
@@ -2591,9 +2613,7 @@ function vAnimais(){
     '<div class="filtros">'+FILTROS.map(function(f){ return '<button type="button" data-a="filtro" data-f="'+f[0]+'" class="'+(S.filtro===f[0]?'on':'')+'" aria-pressed="'+(S.filtro===f[0])+'">'+f[1]+(f[0]==='semlote'&&nSem?' ('+nf(nSem)+')':'')+'</button>'; }).join('')+'</div>'+
     (bts?'<div class="acoes">'+bts+'</div>':'')+'</section>';
   h+='<section><h2>Animais <span>'+plural(l.length,'cabeça')+'</span></h2>';
-  if(l.length&&!emSaidas){ var pr=cotacao().precos, sk=0, np=0, sv=0, nv=0;
-    l.forEach(function(a){ var g=calcGMD(a.pesagens); if(g.ultimo){ sk+=g.ultimo.kg; np++; } var v=valorAnimal(a,pr); if(v!=null){ sv+=v; nv++; } });
-    if(np) h+='<p class="soma-lista">Nesta lista: <b>'+nf(sk,0)+' kg</b>'+(nv?' · <b>'+brl(arred(sv,2))+'</b>':'')+(np<l.length?' · '+plural(l.length-np,'sem pesagem','sem pesagem'):'')+'</p>'; }
+  if(l.length&&!emSaidas) h+=somaListaHTML(l);
   if(sel) h+='<div class="barra-sel" role="region" aria-label="Seleção de animais"><b>'+plural(nSel,'selecionado','selecionados')+'</b>'+(emSaidas?
     '<div class="acoes princ p1"><button type="button" class="btn per min" data-a="sel-excluir">Excluir definitivamente</button></div>':
     '<div class="acoes princ p5"><button type="button" class="btn min" data-a="sel-mover">Mover para lote</button>'+
