@@ -104,6 +104,7 @@ a.mod:active,button.mod:active{transform:scale(.98)}
 .mod-i svg{width:36px;height:36px}
 .mod-s{position:absolute;top:16px;right:14px;width:18px;height:18px;color:var(--muted);opacity:.7}
 .mod-s svg{display:block;width:100%;height:100%}
+.faz-lista{display:flex;flex-direction:column;gap:10px}
 .conta-menu{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 12px}
 .conta-menu .nota{margin:0;min-width:0;overflow-wrap:anywhere}
 .mod b{font:800 clamp(.85rem,4.4vw,1.25rem)/1.1 var(--f-display);text-transform:uppercase;letter-spacing:0;white-space:nowrap}
@@ -1123,7 +1124,7 @@ function vMenu(){
   var n=ativos().length, nf0=nomeFazenda();
   var mod=function(tag,attrs,ico,tit,sub,chip){ return '<'+tag+' class="mod m-'+ico+'" '+attrs+'><span class="mod-i">'+ICO[ico]+'</span>'+(tag==='div'?'':'<span class="mod-s">'+ICO.seta+'</span>')+'<b>'+tit+'</b><small>'+sub+'</small>'+(chip?'<span class="chip">'+chip+'</span>':'')+'</'+tag+'>'; };
   return '<section><h2>Menu inicial <span>escolha o que abrir</span></h2><div class="mods">'+
-    (NUVEM?mod('button','type="button" data-a="faz-menu" aria-haspopup="dialog"','fazenda','Fazenda',E(nf0||'Escolher fazenda')+' · trocar ou cadastrar outra'):mod('div','','fazenda','Fazenda',E(nf0)))+
+    (NUVEM?mod('button','type="button" data-a="faz-menu" aria-haspopup="dialog"','fazenda','Fazenda',E(nf0||'Escolher fazenda')+' · editar, trocar ou cadastrar outra'):mod('div','','fazenda','Fazenda',E(nf0)))+
     mod('a','href="#inicio"','rebanho','Rebanho',(n?plural(n,'cabeça ativa','cabeças ativas'):'Nenhum animal ainda')+' · cadastro de animais, lotes, sanidade, cotação e relatórios')+
     (ehDono()?mod('a','href="#financeiro"','financeiro','Financeiro','Receitas e despesas da fazenda'+(function(){ var h0=hojeISO(), n=finLancs().filter(function(l){ return l.pago===false&&l.tipo==='despesa'&&(l.venc||l.d)<h0; }).length; return n?' · '+plural(n,'conta vencida','contas vencidas'):''; })())
       :mod('div','','financeiro','Financeiro','Só o dono da fazenda vê esta parte'))+
@@ -3598,16 +3599,17 @@ function carregarFazs(){
 function abrirFazMenu(){ if(!NUVEM) return; S.cad={tipo:'fazendas',erro:''}; S.conf=''; carregarFazs(); renderCad(); var d=$('#cad'); if(!d.open) d.showModal(); d.scrollTop=0; }
 function fazMenuHTML(){
   var s=NUVEM.estado(), cur=s.fazenda?s.fazenda.id:'', l=S.fazs, pend=S.fazPend||{};
-  var h='<div class="d-topo"><h2>Trocar de fazenda</h2><button type="button" class="btn sec min" data-a="cad-fechar">Fechar</button></div><div class="d-corpo">';
+  var h='<div class="d-topo"><h2>Fazendas</h2><button type="button" class="btn sec min" data-a="cad-fechar">Fechar</button></div><div class="d-corpo">';
   h+='<p class="f-erro" id="cad-erro" role="alert" style="margin:0"'+(S.cad.erro?'':' hidden')+'>'+E(S.cad.erro)+'</p>';
   if(!l) h+='<p class="nota">'+(S.fazErro?'Sem sinal: a lista de fazendas aparece quando a internet voltar.':'Carregando…')+'</p>';
-  else h+='<div class="lista">'+l.slice().sort(porNome).map(function(f){
-    var det=[f.municipio,f.area_ha>0?nf(f.area_ha,1)+' ha':'',PAPEL[f.papel]||f.papel].filter(Boolean).join(' · ')+(pend[f.id]?' · '+plural(pend[f.id],'registro')+' a enviar':''), at=f.id===cur;
-    return '<'+(at?'div':'button type="button" data-a="faz-abrir" data-id="'+E(f.id)+'"')+' class="linha"><span class="l-main"><b>'+E(f.nome)+'</b><small>'+E(det)+'</small></span>'+
-      '<span class="l-num">'+(at?'<span class="chip ok">Aberta</span>':'<b>'+(S.conf==='trocar'+f.id?'Trocar assim mesmo':'Abrir')+'</b>')+'</span></'+(at?'div':'button')+'>';
+  else h+='<div class="faz-lista">'+l.slice().sort(porNome).map(function(f){          // abrir, editar e dar acesso ficam aqui mesmo, em cada fazenda
+    var det=[f.municipio,f.area_ha>0?nf(f.area_ha,1)+' ha':'',PAPEL[f.papel]||f.papel].filter(Boolean).join(' · ')+(pend[f.id]?' · '+plural(pend[f.id],'registro')+' a enviar':''), at=f.id===cur, dono=f.papel==='dono';
+    return '<article class="cartao"><div><h3>'+E(f.nome)+(at?' <span class="chip ok">Aberta</span>':'')+'</h3><p>'+E(det)+'</p></div><div class="acoes">'+
+      (at?'':'<button type="button" class="btn min" data-a="faz-abrir" data-id="'+E(f.id)+'">'+(S.conf==='trocar'+f.id?'Trocar assim mesmo':'Abrir')+'</button>')+
+      (dono?'<button type="button" class="btn sec min" data-a="faz-editar" data-id="'+E(f.id)+'">Editar</button><button type="button" class="btn sec min" data-a="faz-pessoas" data-id="'+E(f.id)+'">Pessoas</button>':'')+'</div></article>';
   }).join('')+'</div>'+(S.fazErro?'<p class="nota">Sem sinal: esta é a lista guardada neste aparelho.</p>':'');
   return h+'<div class="acoes"><button type="button" class="btn" data-a="faz-nova">Nova fazenda</button></div>'+
-    '<p class="nota">Para editar, excluir ou dar acesso a outras pessoas, vá em Relatórios, na parte Fazendas.</p></div>';
+    '<p class="nota">Em "Editar" você muda o nome, o município e a área da fazenda, e também é lá que se exclui. "Pessoas" dá acesso a quem trabalha com você. Só o dono da fazenda vê esses botões.</p></div>';
 }
 /* Trocar de fazenda: primeiro envia o que falta. Se não der (sem sinal), avisa e só troca no segundo toque. */
 function abrirFaz(fz){
@@ -4088,8 +4090,8 @@ function acao(el){
     case 'faz-menu': abrirFazMenu(); break;
     case 'consultar': S.consulta=!(S.consulta||S.q); if(!S.consulta) S.q=''; render(); var cq=$('#q'); if(cq) cq.focus(); break;
     case 'info-form': if(FORM&&FORM.infoFn) FORM.infoFn(); break;
-    case 'faz-editar': if(NUVEM&&fazPorId(id)) fFazenda(fazPorId(id)); break;
-    case 'faz-pessoas': if(NUVEM&&fazPorId(id)) fPessoas(fazPorId(id)); break;
+    case 'faz-editar': if(NUVEM&&fazPorId(id)){ var fe=fazPorId(id); if(S.cad&&S.cad.tipo==='fazendas') $('#cad').close(); fFazenda(fe); } break;
+    case 'faz-pessoas': if(NUVEM&&fazPorId(id)){ var fp=fazPorId(id); if(S.cad&&S.cad.tipo==='fazendas') $('#cad').close(); fPessoas(fp); } break;
     case 'faz-abrir': if(NUVEM&&fazPorId(id)) abrirFaz(fazPorId(id)); break;
     case 'senha': if(NUVEM) fSenha(); break;
   }
