@@ -284,6 +284,7 @@ dialog.folha{width:100%;max-width:560px;max-height:94%;margin:auto auto 0;border
 .seg input:checked+span{background:var(--ink);border-color:var(--ink);color:var(--bg);font-weight:700}
 .seg input:focus-visible+span{outline:3px solid var(--c-cria);outline-offset:2px}
 .f-sub{padding:12px 16px 0;color:var(--muted);font-size:.92rem}
+.f-html{padding:10px 16px 0}.f-html p{margin:8px 0 2px}.f-html ul{margin:2px 0 8px;padding-left:20px}.f-html li{margin:4px 0;overflow-wrap:anywhere}
 .f-info{margin:10px 16px 0;padding:9px 12px;border-left:4px solid var(--c-recria);background:var(--surface);font-weight:700}
 .f-erro{margin:10px 16px 0;padding:9px 12px;border-left:4px solid var(--crit);background:var(--surface);color:var(--crit);font-weight:700}
 .f-pe{display:flex;flex-wrap:wrap;gap:8px;padding:16px}
@@ -350,6 +351,7 @@ dialog.folha{width:100%;max-width:560px;max-height:94%;margin:auto auto 0;border
 <dialog id="cad" class="folha" aria-label="Cadastros"></dialog>
 <div id="toast" role="status" aria-live="polite"></div>
 <input type="file" id="arq" accept=".json,application/json" aria-label="Arquivo de backup" hidden>
+<input type="file" id="arq-pl" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" aria-label="Planilha preenchida" hidden>
 
 <script>
 /* SUPER@ · contas e sincronização.
@@ -1704,6 +1706,409 @@ function bkHTML(){
     (podeEscrever()?'<button type="button" class="btn sec" data-a="importar"'+(S.bkAndando?' disabled':'')+'>Importar backup</button>':'')+'</div>';
 }
 
+/* ===================== PLANILHA (EXCEL) ===================== */
+/* Exporta a fazenda aberta numa planilha com abas (para consultar e guardar) e importa uma planilha preenchida no modelo.
+   A importação só ACRESCENTA: nada é apagado nem trocado, e o que já existe (mesmo brinco, mesmo nome de lote ou de pasto,
+   mesma pesagem) é pulado. Com qualquer erro na planilha, nada entra: a pessoa corrige e importa de novo.
+   O arquivo de backup continua sendo o único que restaura a fazenda inteira. */
+var PL_MIME='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+/* cada coluna: [chave, título, tipo, obrigatória, opções aceitas] */
+var PL_ABAS=[
+  {id:'pastos',nome:'Pastos',cols:[['nome','Nome','txt',1],['area','Área (ha)','num'],['capim','Capim','txt']]},
+  {id:'lotes',nome:'Lotes',cols:[['nome','Nome','txt',1],['fase','Fase','txt',1,'Cria,Recria,Engorda,Matrizes,Touros'],['entrada','Data de entrada','data'],['saida','Saída prevista','data'],['pasto','Pasto','txt'],['obs','Observações','txt']]},
+  {id:'animais',nome:'Animais',cols:[['brinco','Brinco','txt',1],['nome','Nome','txt'],['sexo','Sexo','txt',1,'Macho,Fêmea'],['fase','Fase','txt',1,'Cria,Recria,Engorda,Reprodução'],['raca','Raça','txt'],['nasc','Nascimento','data'],['lote','Lote','txt'],['origem','Origem','txt',0,'Nascido,Comprado'],['dcompra','Data da compra','data'],['kgcompra','Peso na compra (kg)','num'],['valor','Valor pago (R$)','num'],['forn','Fornecedor','txt'],['mae','Brinco da mãe','txt'],['pai','Brinco do pai','txt'],['painome','Pai de fora','txt'],['obs','Observações','txt']],extra:[['sit','Situação','txt']]},
+  {id:'pesagens',nome:'Pesagens',cols:[['brinco','Brinco','txt',1],['d','Data','data',1],['kg','Peso (kg)','num',1],['tipo','Tipo','txt',0,'Rotina,Ao nascer,Desmama']]},
+  {id:'sanidade',nome:'Sanidade',cols:[['d','Data','data',1],['tipo','Tipo','txt',1,'Vacina,Vermífugo,Tratamento,Outro'],['produto','Produto','txt',1],['dose','Dose','txt'],['lote','Lote','txt'],['brincos','Brincos','txt'],['proxima','Próxima aplicação','data'],['carencia','Carência (dias)','num'],['obs','Observações','txt']]},
+  {id:'reproducao',nome:'Reprodução',cols:[['brinco','Brinco da matriz','txt',1],['d','Data','data',1],['evento','Evento','txt',1,'Cobertura,Inseminação,Diagnóstico,Parto,Perda'],['touro','Touro ou sêmen','txt'],['iatf','IATF','txt',0,'Sim,Não'],['res','Resultado','txt',0,'Prenhe,Vazia'],['bezerro','Bezerro','txt',0,'Vivo,Morto'],['brincoB','Brinco do bezerro','txt'],['obs','Observações','txt']]}
+];
+function plK(s){ return semAcento(s).replace(/\s+/g,' ').trim(); }          // nomes de pasto, lote e produto: "Lote (A)" e "Lote (B)" são diferentes
+function plAba(id){ return PL_ABAS.filter(function(x){ return x.id===id; })[0]; }
+function plN(s){ return semAcento(s).replace(/\([^)]*\)/g,' ').replace(/[^a-z0-9]+/g,' ').trim(); }          // "Peso na compra (kg)" e "peso na compra" são a mesma coluna
+
+/* ---------- escrever a planilha (várias abas) ---------- */
+function plXLSX(abas){          // abas: [{nome, cols:[[chave,título,tipo,obrig,opções]], linhas:[{chave:valor}], texto:[linhas soltas], validar}]
+  var NS='http://schemas.openxmlformats.org/spreadsheetml/2006/main', XML='<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n';
+  var RN='http://schemas.openxmlformats.org/officeDocument/2006/relationships', PR='http://schemas.openxmlformats.org/package/2006/relationships', CT='application/vnd.openxmlformats-officedocument.spreadsheetml.';
+  var EST={txt:0,num:0,int:2,data:3,brl:4};
+  var folhas=abas.map(function(ab){
+    var r=0, linhas=[];
+    var cel=function(c,v,s,txt){ var ref=colLetra(c)+(r+1), st=s?' s="'+s+'"':''; if(v==null||v==='') return ''; if(typeof v==='number'&&!txt&&isFinite(v)) return '<c r="'+ref+'"'+st+'><v>'+v+'</v></c>'; return '<c r="'+ref+'" t="inlineStr"'+st+'><is><t xml:space="preserve">'+xmlEsc(v)+'</t></is></c>'; };
+    var linha=function(cs,ht){ linhas.push('<row r="'+(r+1)+'"'+(ht?' ht="'+ht+'" customHeight="1"':'')+'>'+cs.join('')+'</row>'); r++; };
+    if(ab.texto){          // aba de instruções: uma coluna larga de texto
+      ab.texto.forEach(function(t){ var neg=typeof t!=='string'; linha([cel(0,neg?t[0]:t,neg?5:6,true)],neg?20:0); });
+      return XML+'<worksheet xmlns="'+NS+'"><cols><col min="1" max="1" width="118" customWidth="1"/></cols><sheetData>'+linhas.join('')+'</sheetData></worksheet>';
+    }
+    linha(ab.cols.map(function(c,i){ return cel(i,c[1],1,true); }),20);
+    ab.linhas.forEach(function(l){ linha(ab.cols.map(function(c,i){ var v=l[c[0]], t=c[2]; if(t==='data') v=(v&&!isNaN(toUTC(v)))?toUTC(v)/864e5+25569:''; return cel(i,v,EST[t]||0,t==='txt'); })); });
+    var larg=ab.cols.map(function(c){ var m=String(c[1]).length; ab.linhas.forEach(function(l){ var v=l[c[0]], n=v==null?0:(c[2]==='data'?10:String(v).length); if(n>m) m=n; }); return Math.min(Math.max(m+3,11),48); });
+    var val='';
+    if(ab.validar){          // listas de escolha nas colunas que só aceitam alguns valores
+      var dv=ab.cols.map(function(c,i){ return c[4]?'<dataValidation type="list" allowBlank="1" showErrorMessage="1" errorTitle="Valor não aceito" error="Escolha um dos valores da lista." sqref="'+colLetra(i)+'2:'+colLetra(i)+'5000"><formula1>&quot;'+xmlEsc(c[4])+'&quot;</formula1></dataValidation>':''; }).filter(function(x){ return x; });
+      if(dv.length) val='<dataValidations count="'+dv.length+'">'+dv.join('')+'</dataValidations>';
+    }
+    return XML+'<worksheet xmlns="'+NS+'"><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><cols>'+
+      larg.map(function(w,i){ var t=ab.cols[i][2], st=ab.validar?(t==='data'?3:t==='txt'?7:0):0; return '<col min="'+(i+1)+'" max="'+(i+1)+'" width="'+w+'"'+(st?' style="'+st+'"':'')+' customWidth="1"/>'; }).join('')+'</cols><sheetData>'+linhas.join('')+'</sheetData>'+
+      (ab.linhas.length?'<autoFilter ref="A1:'+colLetra(ab.cols.length-1)+(ab.linhas.length+1)+'"/>':'')+val+'<pageSetup paperSize="9" orientation="landscape"/></worksheet>';
+  });
+  var styles=XML+'<styleSheet xmlns="'+NS+'"><numFmts count="1"><numFmt numFmtId="164" formatCode="dd/mm/yyyy"/></numFmts>'+
+    '<fonts count="3"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="13"/><name val="Calibri"/></font></fonts>'+
+    '<fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FFF4C20D"/><bgColor indexed="64"/></patternFill></fill></fills>'+
+    '<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>'+
+    '<cellXfs count="8"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>'+
+    '<xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1" applyAlignment="1"><alignment vertical="center"/></xf>'+
+    '<xf numFmtId="3" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>'+
+    '<xf numFmtId="164" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1" applyAlignment="1"><alignment horizontal="left"/></xf>'+
+    '<xf numFmtId="4" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>'+
+    '<xf numFmtId="0" fontId="2" fillId="0" borderId="0" xfId="0" applyFont="1"/>'+
+    '<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0" applyAlignment="1"><alignment wrapText="1" vertical="top"/></xf>'+
+    '<xf numFmtId="49" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/></cellXfs>'+
+    '<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>';
+  var arqs=[
+    {nome:'[Content_Types].xml',dados:utf8(XML+'<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="'+CT+'sheet.main+xml"/>'+abas.map(function(a,i){ return '<Override PartName="/xl/worksheets/sheet'+(i+1)+'.xml" ContentType="'+CT+'worksheet+xml"/>'; }).join('')+'<Override PartName="/xl/styles.xml" ContentType="'+CT+'styles+xml"/></Types>')},
+    {nome:'_rels/.rels',dados:utf8(XML+'<Relationships xmlns="'+PR+'"><Relationship Id="rId1" Type="'+RN+'/officeDocument" Target="xl/workbook.xml"/></Relationships>')},
+    {nome:'xl/workbook.xml',dados:utf8(XML+'<workbook xmlns="'+NS+'" xmlns:r="'+RN+'"><sheets>'+abas.map(function(a,i){ return '<sheet name="'+xmlEsc(String(a.nome).replace(/[\\\/:*?\[\]]/g,' ').slice(0,31))+'" sheetId="'+(i+1)+'" r:id="rId'+(i+1)+'"/>'; }).join('')+'</sheets></workbook>')},
+    {nome:'xl/_rels/workbook.xml.rels',dados:utf8(XML+'<Relationships xmlns="'+PR+'">'+abas.map(function(a,i){ return '<Relationship Id="rId'+(i+1)+'" Type="'+RN+'/worksheet" Target="worksheets/sheet'+(i+1)+'.xml"/>'; }).join('')+'<Relationship Id="rId'+(abas.length+1)+'" Type="'+RN+'/styles" Target="styles.xml"/></Relationships>')}
+  ];
+  folhas.forEach(function(f,i){ arqs.push({nome:'xl/worksheets/sheet'+(i+1)+'.xml',dados:utf8(f)}); });
+  arqs.push({nome:'xl/styles.xml',dados:utf8(styles)});
+  return zipar(arqs);
+}
+/* ---------- o modelo para preencher ---------- */
+function plModelo(){
+  var leia=[['SUPER@ · modelo para importar pela planilha'],
+    'Preencha as abas abaixo e, no aplicativo, vá em Rebanho > Relatórios > Backup > Importar planilha.',
+    'A importação só acrescenta. Nada do que já está no aplicativo é apagado ou trocado. O que já existe é pulado: animal ativo com o mesmo brinco, lote ou pasto com o mesmo nome, pesagem do mesmo animal no mesmo dia com o mesmo peso.',
+    'Se a planilha tiver algum erro, nada entra: o aplicativo mostra a aba e a linha de cada erro para você corrigir e importar de novo.',
+    'Pode deixar em branco as abas e as colunas que não for usar. Não mude o nome das abas nem os títulos da primeira linha. A ordem das colunas pode mudar.',
+    'Datas: dia/mês/ano (15/03/2026). Números: use vírgula nos decimais (215,5). Brinco: do jeito que está no animal (349, SV122, 389A).',
+    '',
+    ['Aba Pastos'],'Nome (obrigatório), Área em hectares, Capim.',
+    '',
+    ['Aba Lotes'],'Nome (obrigatório). Fase (obrigatório): Cria, Recria, Engorda, Matrizes ou Touros. Data de entrada: se ficar em branco, vale o dia da importação. Pasto: o nome de um pasto que já existe no aplicativo ou que está na aba Pastos.',
+    '',
+    ['Aba Animais'],'Brinco (obrigatório). Sexo (obrigatório): Macho ou Fêmea. Fase (obrigatório): Cria, Recria, Engorda ou Reprodução (matrizes e touros).',
+    'Lote: o nome de um lote que já existe no aplicativo ou que está na aba Lotes. Origem: Nascido ou Comprado; em branco, vale Comprado quando houver data da compra e Nascido nos outros casos.',
+    'Comprado: a Data da compra é obrigatória; Peso na compra, Valor pago e Fornecedor são opcionais. O peso na compra já vira a primeira pesagem do animal. Para o dono da fazenda, compra com valor entra no Financeiro.',
+    'Brinco da mãe e Brinco do pai: de animais que já estão no aplicativo ou nesta mesma aba. Pai de fora: nome do touro ou do sêmen, quando o pai não é do rebanho.',
+    '',
+    ['Aba Pesagens'],'Brinco, Data e Peso (kg) são obrigatórios. Tipo: Rotina (o padrão), Ao nascer ou Desmama. O brinco pode ser de um animal que já está no aplicativo ou da aba Animais.',
+    '',
+    ['Aba Sanidade'],'Data, Tipo (Vacina, Vermífugo, Tratamento ou Outro) e Produto são obrigatórios. Preencha o Lote (vale para todos os animais ativos do lote) OU os Brincos (um ou vários, separados por vírgula), nunca os dois.',
+    'Próxima aplicação: data em que o aplicativo deve avisar. Carência (dias): dias sem poder abater depois da aplicação.',
+    '',
+    ['Aba Reprodução'],'Brinco da matriz, Data e Evento são obrigatórios. Evento: Cobertura, Inseminação, Diagnóstico, Parto ou Perda (aborto).',
+    'Touro ou sêmen: na cobertura, o brinco do touro (ou o nome, se não for do rebanho); na inseminação, o nome do sêmen. IATF: Sim ou Não (só na inseminação).',
+    'Resultado: Prenhe ou Vazia (obrigatório no diagnóstico). Bezerro: Vivo ou Morto (só no parto). Brinco do bezerro: o bezerro precisa estar no aplicativo ou na aba Animais, com o brinco da mãe preenchido. A planilha não cria o bezerro sozinha.'];
+  return plXLSX([{nome:'Leia-me',texto:leia}].concat(PL_ABAS.map(function(a){ return {nome:a.nome,cols:a.cols,linhas:[],validar:true}; })));
+}
+/* ---------- exportar a fazenda aberta ---------- */
+function plDados(){
+  var an=Array.from(S.animais.values()).sort(function(x,y){ return (ehAtivo(y)?1:0)-(ehAtivo(x)?1:0)||cmpBrinco(x,y); });
+  var br=function(id){ var a=id&&S.animais.get(id); return a&&a.brinco?String(a.brinco):''; }, EVR={cobertura:'Cobertura',inseminacao:'Inseminação',diagnostico:'Diagnóstico',parto:'Parto',perda:'Perda',andrologico:'Exame andrológico'}, SAI={venda:'Venda',descarte:'Descarte',morte:'Morte'};
+  var abas=[], col=function(id,extra){ return plAba(id).cols.concat(extra||[]); };
+  abas.push({nome:'Animais',cols:col('animais',[['sit','Situação','txt'],['ultkg','Último peso (kg)','num'],['ultd','Pesado em','data'],['sd','Saída em','data'],['smot','Motivo da saída','txt'],['skg','Peso na saída (kg)','num'],['sval','Valor da saída (R$)','brl'],['scomp','Comprador','txt']]),linhas:an.map(function(a){
+    var e=a.entrada&&a.entrada.tipo==='compra'?a.entrada:null, g=calcGMD(a.pesagens), s=a.saida||null, lt=a.loteId&&S.lotes.get(a.loteId);
+    return {brinco:a.brinco||'',nome:a.nome||'',sexo:sexoTxt(a),fase:FASES[a.fase]||'',raca:a.raca||'',nasc:a.nasc||'',lote:lt?lt.nome:'',origem:a.origem==='comprado'?'Comprado':'Nascido',dcompra:e?e.d||'':'',kgcompra:e&&e.kg>0?e.kg:'',valor:e&&e.valor>0?e.valor:'',forn:e?e.fornecedor||'':'',mae:br(a.maeId),pai:br(a.paiId),painome:a.paiNome||'',obs:a.obs||'',
+      sit:sitTxt(a),ultkg:g.ultimo?g.ultimo.kg:'',ultd:g.ultimo?g.ultimo.d:'',sd:s?s.d||'':'',smot:s?SAI[s.tipo]||'':'',skg:s&&s.kg>0?s.kg:'',sval:s&&s.valor>0?s.valor:'',scomp:s?s.comprador||'':''};
+  })});
+  var pes=[]; an.forEach(function(a){ ordData(a.pesagens).forEach(function(p){ pes.push({brinco:a.brinco||'',d:p.d,kg:p.kg,tipo:TIPO_P[p.t]||''}); }); });
+  abas.push({nome:'Pesagens',cols:col('pesagens'),linhas:pes});
+  abas.push({nome:'Lotes',cols:col('lotes',[['n','Cabeças','int']]),linhas:Array.from(S.lotes.values()).sort(porNome).map(function(l){ return {nome:l.nome,fase:CAT_ROT[catEf(l)]||'',entrada:entradaLote(l),saida:l.saidaPrevista||'',pasto:l.pastoId&&S.pastos.get(l.pastoId)?S.pastos.get(l.pastoId).nome:'',obs:l.obs||'',n:resumoLote(l.id).n}; })});
+  abas.push({nome:'Pastos',cols:col('pastos'),linhas:Array.from(S.pastos.values()).sort(porNome).map(function(p){ return {nome:p.nome,area:p.area>0?p.area:'',capim:p.capim||''}; })});
+  abas.push({nome:'Sanidade',cols:col('sanidade',[['n','Cabeças','int']]),linhas:ordData(Array.from(S.manejos.values())).map(function(m){ var lote=m.alvo==='lote';
+    return {d:m.d,tipo:TIPO_S[m.tipo]||m.tipo||'',produto:m.produto||'',dose:m.dose||'',lote:lote?(S.lotes.get(m.loteId)?S.lotes.get(m.loteId).nome:(m.loteNome||'')):'',brincos:lote?'':(m.animalIds||[]).map(br).filter(Boolean).join(', '),proxima:m.proxima||'',carencia:m.carencia>0?m.carencia:'',obs:m.obs||'',n:(m.animalIds||[]).length}; })});
+  var rep=[]; an.forEach(function(a){ ordData(a.repro).forEach(function(e){ rep.push({brinco:a.brinco||'',d:e.d,evento:EVR[e.tipo]||e.tipo||'',touro:e.touro||'',iatf:e.iatf?'Sim':'',res:e.tipo==='diagnostico'?(e.res==='prenhe'?'Prenhe':e.res==='vazia'?'Vazia':''):e.tipo==='andrologico'?(e.res==='apto'?'Apto':e.res==='inapto'?'Inapto':''):'',bezerro:e.tipo==='parto'?(e.natimorto?'Morto':'Vivo'):'',brincoB:br(e.bezerroId),obs:e.obs||''}); }); });
+  abas.push({nome:'Reprodução',cols:col('reproducao'),linhas:rep});
+  if(ehDono()&&S.lancamentos.size){
+    abas.push({nome:'Financeiro',cols:[['d','Data','data'],['tipo','Tipo','txt'],['cat','Categoria','txt'],['desc','Descrição','txt'],['valor','Valor (R$)','brl'],['sit','Situação','txt'],['venc','Vencimento','data'],['dpago','Pago ou recebido em','data'],['cc','Centro de custo','txt'],['pessoa','Pago a / recebido de','txt'],['cpf','CPF ou CNPJ','txt'],['doc','Documento','txt']],
+      linhas:ordData(Array.from(S.lancamentos.values())).map(function(l){ return {d:l.d,tipo:l.tipo==='receita'?'Receita':'Despesa',cat:finCatNome(l.cat),desc:l.desc||'',valor:l.valor,sit:l.pago===false?'Em aberto':(l.tipo==='receita'?'Recebido':'Pago'),venc:l.venc||'',dpago:l.dpago||'',cc:finCcTxt(l),pessoa:l.pessoa||'',cpf:l.cpf||'',doc:l.doc||''}; })});
+  }
+  var sobre=[['SUPER@ · '+(nomeFazenda()||'Fazenda')],'Exportado em '+fmtData(hojeISO())+'.','Esta planilha é para consultar e guardar. Para restaurar a fazenda inteira, use o arquivo de "Exportar backup".',
+    'Para cadastrar pela planilha, baixe o modelo no aplicativo (Relatórios > Backup > Baixar modelo). As abas daqui têm as mesmas colunas do modelo, mais algumas só de consulta.'];
+  return [{nome:'Sobre',texto:sobre}].concat(abas);
+}
+function plExportar(){
+  var t=semAcento(nomeFazenda()||'fazenda').replace(/[^a-z0-9]+/g,'-').replace(/^-+|-+$/g,'').slice(0,40)||'fazenda';
+  salvarArquivo('SUPER_Planilha_'+t+'_'+hojeISO()+'.xlsx',plXLSX(plDados()),PL_MIME);
+}
+/* ---------- ler a planilha preenchida (o .xlsx é um zip de arquivos XML) ---------- */
+function plInflar(dados){
+  if(typeof DecompressionStream==='undefined') return Promise.reject(new Error('navegador'));
+  return new Response(new Blob([dados]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer().then(function(b){ return new Uint8Array(b); });
+}
+function plZip(u8){
+  var dv=new DataView(u8.buffer,u8.byteOffset,u8.byteLength), fim=-1, i;
+  for(i=u8.length-22;i>=Math.max(0,u8.length-66000);i--){ if(dv.getUint32(i,true)===0x06054b50){ fim=i; break; } }
+  if(fim<0) throw new Error('formato');
+  var n=dv.getUint16(fim+10,true), p=dv.getUint32(fim+16,true), arq={}, dec=new TextDecoder();
+  for(i=0;i<n;i++){
+    if(p+46>u8.length||dv.getUint32(p,true)!==0x02014b50) throw new Error('formato');
+    var nl=dv.getUint16(p+28,true), el=dv.getUint16(p+30,true), cl=dv.getUint16(p+32,true);
+    arq[dec.decode(u8.subarray(p+46,p+46+nl)).replace(/^\//,'').toLowerCase()]={met:dv.getUint16(p+10,true),cs:dv.getUint32(p+20,true),off:dv.getUint32(p+42,true)};
+    p+=46+nl+el+cl;
+  }
+  return function(nome){
+    var a=arq[String(nome).replace(/^\//,'').toLowerCase()]; if(!a) return Promise.resolve(null);
+    var ini=a.off+30+dv.getUint16(a.off+26,true)+dv.getUint16(a.off+28,true), dados=u8.subarray(ini,ini+a.cs);
+    return a.met===0?Promise.resolve(dados):a.met===8?plInflar(dados):Promise.reject(new Error('formato'));
+  };
+}
+function plXml(u8){ return new DOMParser().parseFromString(new TextDecoder().decode(u8),'application/xml'); }
+function plTags(el,nome){ return Array.prototype.slice.call(el.getElementsByTagNameNS('*',nome)); }
+function plColIdx(ref){ var m=/^([A-Za-z]+)/.exec(ref||''), n=0; if(!m) return -1; var s=m[1].toUpperCase(); for(var i=0;i<s.length;i++) n=n*26+(s.charCodeAt(i)-64); return n-1; }
+function plFolha(doc,comp){
+  var out=[];
+  plTags(doc,'row').forEach(function(row){
+    var rn=Number(row.getAttribute('r'))||out.length+1, l=[], prox=0; if(rn>20000) return;
+    plTags(row,'c').forEach(function(c){
+      var i=plColIdx(c.getAttribute('r')); if(i<0) i=prox; prox=i+1; if(i>60) return;
+      var t=c.getAttribute('t'), ve=plTags(c,'v')[0], v=ve?ve.textContent:'', val;
+      if(t==='s') val=comp[Number(v)]||''; else if(t==='inlineStr') val=plTags(c,'t').map(function(x){ return x.textContent; }).join(''); else if(t==='str') val=v; else if(t==='b') val=v==='1'?'Sim':'Não'; else if(t==='e') val=''; else val=v===''?'':Number(v);
+      while(l.length<i) l.push(''); l[i]=typeof val==='string'?val.trim():val;
+    });
+    out[rn-1]=l;
+  });
+  for(var i=0;i<out.length;i++) if(!out[i]) out[i]=[];
+  return out;
+}
+function plLer(bytes){          // devolve [{nome da aba, linhas:[[valores]]}]
+  var u8=bytes instanceof Uint8Array?bytes:new Uint8Array(bytes), ler;
+  try{ ler=plZip(u8); }catch(e){ return Promise.reject(new Error('formato')); }
+  return Promise.all([ler('xl/workbook.xml'),ler('xl/_rels/workbook.xml.rels'),ler('xl/sharedStrings.xml')]).then(function(r){
+    if(!r[0]||!r[1]) throw new Error('formato');
+    var rels={}, comp=[];
+    plTags(plXml(r[1]),'Relationship').forEach(function(x){ rels[x.getAttribute('Id')]=x.getAttribute('Target')||''; });
+    if(r[2]) plTags(plXml(r[2]),'si').forEach(function(si){ comp.push(plTags(si,'t').filter(function(t){ return t.parentNode.localName!=='rPh'; }).map(function(t){ return t.textContent; }).join('')); });
+    var folhas=plTags(plXml(r[0]),'sheet').map(function(s){
+      var rid=s.getAttributeNS('http://schemas.openxmlformats.org/officeDocument/2006/relationships','id')||s.getAttribute('r:id')||'', alvo=rels[rid]||'';
+      return {nome:s.getAttribute('name')||'',arq:alvo.charAt(0)==='/'?alvo.slice(1):'xl/'+alvo};
+    });
+    return Promise.all(folhas.map(function(f){ return ler(f.arq).then(function(b){ return {nome:f.nome,linhas:b?plFolha(plXml(b),comp):[]}; }); }));
+  });
+}
+/* ---------- valores das células ---------- */
+function plTxt(v){ if(v==null) return ''; if(typeof v==='number') return isFinite(v)?String(Math.round(v*1e6)/1e6):''; return String(v).trim(); }
+function plDataDe(v){          // '' = em branco; null = não deu para entender
+  if(v===''||v==null) return '';
+  var s, m;
+  if(typeof v==='number'){ if(!(v>=18264&&v<100000)) return null;          // de 1950 em diante
+    var d=new Date(Math.round((v-25569)*864e5)); return iso(d.getUTCFullYear(),d.getUTCMonth()+1,d.getUTCDate()); }
+  s=String(v).trim(); if(!s) return '';
+  if((m=/^(\d{4})-(\d{1,2})-(\d{1,2})(?:[T ].*)?$/.exec(s))) s=iso(+m[1],+m[2],+m[3]);
+  else if((m=/^(\d{1,2})[\/.\-](\d{1,2})[\/.\-](\d{4}|\d{2})$/.exec(s))) s=iso(m[3].length===2?2000+(+m[3]):+m[3],+m[2],+m[1]);
+  else return null;
+  var u=toUTC(s); if(isNaN(u)) return null; var dd=new Date(u);
+  return dd.getUTCDate()===Number(s.slice(8,10))&&dd.getUTCMonth()+1===Number(s.slice(5,7))&&Number(s.slice(0,4))>=1950?s:null;
+}
+function plNumDe(v){          // '' = em branco; null = não é número
+  if(v===''||v==null) return '';
+  if(typeof v==='number') return isFinite(v)&&v>=0?v:null;
+  var n=num(v); return n==null?'':(isNaN(n)||n<0?null:n);
+}
+function plOp(v,mapa){ var k=plN(plTxt(v)); return k===''?'':(Object.prototype.hasOwnProperty.call(mapa,k)?mapa[k]:null); }
+function plTabela(folha,def){          // acha a linha dos títulos e devolve as linhas preenchidas: [{n: linha no Excel, v:{chave:valor}}]
+  var todas=def.cols.concat(def.extra||[]), chaves={}; todas.forEach(function(c){ chaves[plN(c[1])]=c[0]; });
+  var cab=-1, mapa=null, i;
+  for(i=0;i<Math.min(folha.linhas.length,15)&&cab<0;i++){
+    var m={}, n=0; (folha.linhas[i]||[]).forEach(function(v,j){ var k=chaves[plN(plTxt(v))]; if(k&&m[k]===undefined){ m[k]=j; n++; } });
+    if(n>=Math.min(2,def.cols.length)){ cab=i; mapa=m; }
+  }
+  var linhas=[], algo=folha.linhas.some(function(l){ return (l||[]).some(function(v){ return plTxt(v)!==''; }); });
+  if(cab<0) return algo?{erro:'não achei a linha dos títulos das colunas ('+def.cols.slice(0,3).map(function(c){ return c[1]; }).join(', ')+'…). Use o modelo sem mudar os títulos.'}:{linhas:[]};
+  var falta=def.cols.filter(function(c){ return c[3]&&mapa[c[0]]===undefined; }).map(function(c){ return c[1]; });
+  for(i=cab+1;i<folha.linhas.length;i++){
+    var l=folha.linhas[i]||[], v={}, tem=false;
+    todas.forEach(function(c){ var x=mapa[c[0]]===undefined?'':l[mapa[c[0]]]; if(x==null) x=''; v[c[0]]=x; if(plTxt(x)!=='') tem=true; });
+    if(tem) linhas.push({n:i+1,v:v});
+  }
+  if(falta.length&&linhas.length) return {erro:'falta a coluna '+falta.join(', ')+'.'};
+  return {linhas:linhas};
+}
+/* ---------- conferir a planilha e montar o que vai ser gravado (não grava nada) ---------- */
+function plPlano(folhas){
+  var h=hojeISO(), agora=new Date().toISOString(), erros=[], nErros=0;
+  var P={pastos:[],lotes:[],animais:[],mud:{},manejos:[],cont:{pastos:0,lotes:0,animais:0,pesagens:0,sanidade:0,repro:0},pul:{pastos:0,lotes:0,animais:0,pesagens:0,sanidade:0,repro:0}};
+  var erro=function(aba,n,msg){ nErros++; if(erros.length<60) erros.push('Aba '+aba+', linha '+n+': '+msg); };
+  var tab={}, achou=0;
+  PL_ABAS.forEach(function(def){
+    var f=folhas.filter(function(x){ return plN(x.nome)===plN(def.nome); })[0]; if(!f) return; achou++;
+    var t=plTabela(f,def); if(t.erro){ nErros++; erros.push('Aba '+def.nome+': '+t.erro); return; } tab[def.id]=t.linhas;
+  });
+  if(!achou) return {erros:['A planilha não tem nenhuma das abas do modelo (Pastos, Lotes, Animais, Pesagens, Sanidade, Reprodução). Baixe o modelo e preencha nele.'],nErros:1,plano:P};
+  var semId=function(o){ var c=clone(o); delete c.id; return c; };
+  var dataEm=function(aba,l,v,rot,obrig){ var d=plDataDe(v); if(d===null){ erro(aba,l.n,rot+': data inválida. Use dia/mês/ano, como 15/03/2026.'); return null; } if(!d&&obrig){ erro(aba,l.n,'falta '+rot+'.'); return null; } return d; };
+  var numEm=function(aba,l,v,rot,teto){ var n=plNumDe(v); if(n===null){ erro(aba,l.n,rot+': número inválido.'); return null; } if(n!==''&&teto&&n>teto){ erro(aba,l.n,rot+': '+nf(n,n%1?1:0)+' parece alto demais. Confira.'); return null; } return n; };
+
+  /* pastos */
+  var pastoDe={}; S.pastos.forEach(function(p){ pastoDe[plK(p.nome)]=p.id; });
+  (tab.pastos||[]).forEach(function(l){
+    var v=l.v, nome=plTxt(v.nome); if(!nome) return erro('Pastos',l.n,'falta o nome do pasto.');
+    var k=plK(nome); if(pastoDe[k]){ P.pul.pastos++; return; }
+    var ar=numEm('Pastos',l,v.area,'Área (ha)',10000000); if(ar===null) return;
+    var id=novoId('pastos'); pastoDe[k]=id; P.pastos.push({id:id,obj:{nome:nome,area:ar===''?null:ar,capim:plTxt(v.capim),criado:agora},rot:nome});
+  });
+  /* lotes */
+  var loteDe={}, loteNomeDe={}; S.lotes.forEach(function(x){ loteDe[plK(x.nome)]=x.id; loteNomeDe[x.id]=x.nome; });
+  var LF={cria:'cria',recria:'recria',engorda:'engorda',matrizes:'matrizes',matriz:'matrizes',touros:'touros',touro:'touros'};
+  (tab.lotes||[]).forEach(function(l){
+    var v=l.v, nome=plTxt(v.nome); if(!nome) return erro('Lotes',l.n,'falta o nome do lote.');
+    var k=plK(nome); if(loteDe[k]){ P.pul.lotes++; return; }
+    var cat=plOp(v.fase,LF); if(!cat) return erro('Lotes',l.n,(plTxt(v.fase)?'fase "'+plTxt(v.fase)+'" não reconhecida':'falta a fase')+'. Use Cria, Recria, Engorda, Matrizes ou Touros.');
+    var de=dataEm('Lotes',l,v.entrada,'Data de entrada'), ds=dataEm('Lotes',l,v.saida,'Saída prevista'); if(de===null||ds===null) return;
+    if(!de) de=h; if(de>h) return erro('Lotes',l.n,'a data de entrada não pode ser no futuro.');
+    if(ds&&ds<de) return erro('Lotes',l.n,'a saída prevista não pode ser antes da entrada do lote.');
+    var pn=plTxt(v.pasto), pid=''; if(pn){ pid=pastoDe[plK(pn)]; if(!pid) return erro('Lotes',l.n,'o pasto "'+pn+'" não existe no aplicativo nem na aba Pastos.'); }
+    var id=novoId('lotes'); loteDe[k]=id; loteNomeDe[id]=nome;
+    P.lotes.push({id:id,obj:{nome:nome,cat:cat,pastoId:pid,obs:plTxt(v.obs),dataEntrada:de,saidaPrevista:ds,hist:pid?[{d:de,pastoId:pid}]:[],criado:agora},rot:nome});
+  });
+  /* animais */
+  var porBrinco={}; ativos().forEach(function(a){ var k=chaveBrinco(a.brinco); if(k) porBrinco[k]={id:a.id,a:a}; });
+  var ver=function(r){ return r.novo?r.a:(P.mud[r.id]||r.a); };                                                  // como o animal está (sem mexer)
+  var mexer=function(r){ return r.novo?r.a:(P.mud[r.id]||(P.mud[r.id]=semId(r.a))); };                      // cópia que será gravada
+  var SX={m:'M',macho:'M',f:'F',femea:'F'}, FA={cria:'cria',recria:'recria',engorda:'engorda',reproducao:'reproducao',matriz:'reproducao',matrizes:'reproducao',touro:'reproducao',touros:'reproducao'}, OR={nascido:'nascido','nascido na fazenda':'nascido',comprado:'comprado'};
+  var pais=[], saidos=0;
+  (tab.animais||[]).forEach(function(l){
+    var v=l.v, b=plTxt(v.brinco);
+    if(plTxt(v.sit)&&plN(plTxt(v.sit))!=='ativo'){ saidos++; return; }          // planilha exportada pelo aplicativo, com quem já saiu do rebanho
+    if(!b) return erro('Animais',l.n,'falta o brinco.');
+    if(b.length>20) return erro('Animais',l.n,'brinco "'+b.slice(0,24)+'…" é comprido demais.');
+    var k=chaveBrinco(b), ja=porBrinco[k];
+    if(ja){ if(ja.novo) return erro('Animais',l.n,'o brinco '+b+' aparece mais de uma vez na planilha.'); P.pul.animais++; return; }
+    var sexo=plOp(v.sexo,SX); if(!sexo) return erro('Animais',l.n,'brinco '+b+': '+(plTxt(v.sexo)?'sexo "'+plTxt(v.sexo)+'" não reconhecido':'falta o sexo')+'. Use Macho ou Fêmea.');
+    var fase=plOp(v.fase,FA); if(!fase) return erro('Animais',l.n,'brinco '+b+': '+(plTxt(v.fase)?'fase "'+plTxt(v.fase)+'" não reconhecida':'falta a fase')+'. Use Cria, Recria, Engorda ou Reprodução.');
+    var nasc=dataEm('Animais',l,v.nasc,'Nascimento'), dc=dataEm('Animais',l,v.dcompra,'Data da compra'); if(nasc===null||dc===null) return;
+    if((nasc&&nasc>h)||(dc&&dc>h)) return erro('Animais',l.n,'brinco '+b+': data no futuro.');
+    var kg=numEm('Animais',l,v.kgcompra,'Peso na compra (kg)',1500), val=numEm('Animais',l,v.valor,'Valor pago (R$)'); if(kg===null||val===null) return;
+    var forn=plTxt(v.forn), org=plOp(v.origem,OR); if(org===null) return erro('Animais',l.n,'brinco '+b+': origem "'+plTxt(v.origem)+'" não reconhecida. Use Nascido ou Comprado.');
+    if(!org) org=(dc||kg!==''||val!==''||forn)?'comprado':'nascido';
+    if(org==='comprado'&&!dc) return erro('Animais',l.n,'brinco '+b+': animal comprado precisa da Data da compra.');
+    var ln=plTxt(v.lote), lid=''; if(ln){ lid=loteDe[plK(ln)]; if(!lid) return erro('Animais',l.n,'brinco '+b+': o lote "'+ln+'" não existe no aplicativo nem na aba Lotes.'); }
+    var a={brinco:b,nome:plTxt(v.nome),sexo:sexo,raca:plTxt(v.raca),nasc:nasc,origem:org,maeId:'',paiId:'',paiNome:plTxt(v.painome),fase:fase,loteId:lid,loteDesde:lid?h:'',situacao:'ativo',obs:plTxt(v.obs),pesagens:[],repro:[],hist:[],criado:agora};
+    if(org==='comprado'){ a.entrada={tipo:'compra',d:dc,kg:kg===''?null:kg,valor:val===''?null:val,fornecedor:forn}; if(kg>0) a.pesagens.push({id:uid(),d:dc,kg:kg,t:'compra'}); }
+    else a.entrada={tipo:'nascimento',d:nasc};
+    var id=novoId('animais'); porBrinco[k]={id:id,a:a,novo:true}; P.animais.push({id:id,obj:a,rot:b}); pais.push({l:l,a:a,mae:plTxt(v.mae),pai:plTxt(v.pai)});
+  });
+  if(saidos){ nErros++; erros.push('Aba Animais: '+plural(saidos,'linha é de animal que já saiu','linhas são de animais que já saíram')+' do rebanho (coluna Situação). A planilha só importa animais ativos: apague '+(saidos===1?'essa linha':'essas linhas')+', e também as pesagens e os eventos '+(saidos===1?'desse animal':'desses animais')+' nas outras abas, e importe de novo.'); }
+  pais.forEach(function(x){
+    ['mae','pai'].forEach(function(q){
+      if(!x[q]) return; var r=porBrinco[chaveBrinco(x[q])], quem=q==='mae'?'a mãe':'o pai';
+      if(!r) return erro('Animais',x.l.n,'brinco '+x.a.brinco+': '+quem+' de brinco '+x[q]+' não existe no aplicativo nem na planilha.');
+      if(r.a===x.a) return erro('Animais',x.l.n,'brinco '+x.a.brinco+': '+quem+' não pode ser o próprio animal.');
+      if(q==='mae'){ if(r.a.sexo!=='F') return erro('Animais',x.l.n,'brinco '+x.a.brinco+': a mãe ('+x[q]+') está como macho.'); x.a.maeId=r.id; }
+      else { if(r.a.sexo!=='M') return erro('Animais',x.l.n,'brinco '+x.a.brinco+': o pai ('+x[q]+') está como fêmea.'); x.a.paiId=r.id; x.a.paiNome=''; }
+    });
+  });
+  /* pesagens */
+  var TP={rotina:'rotina','ao nascer':'nascimento',nascimento:'nascimento',desmama:'desmama'};
+  (tab.pesagens||[]).forEach(function(l){
+    var v=l.v, b=plTxt(v.brinco); if(!b) return erro('Pesagens',l.n,'falta o brinco.');
+    var r=porBrinco[chaveBrinco(b)]; if(!r) return erro('Pesagens',l.n,'o brinco '+b+' não existe entre os animais ativos do aplicativo nem na aba Animais.');
+    var d=dataEm('Pesagens',l,v.d,'a data',true); if(d===null) return; if(d>h) return erro('Pesagens',l.n,'brinco '+b+': a data não pode ser no futuro.');
+    var kg=numEm('Pesagens',l,v.kg,'Peso (kg)',1500); if(kg===null) return; if(!(kg>0)) return erro('Pesagens',l.n,'brinco '+b+': falta o peso.');
+    var tn=plN(plTxt(v.tipo)); if(tn==='compra'||tn==='saida'){ P.pul.pesagens++; return; }          // essas vêm do cadastro e da saída
+    var t=plOp(v.tipo,TP); if(t===null) return erro('Pesagens',l.n,'brinco '+b+': tipo "'+plTxt(v.tipo)+'" não reconhecido. Use Rotina, Ao nascer ou Desmama.');
+    if((ver(r).pesagens||[]).some(function(p){ return p&&p.d===d&&Number(p.kg)===kg; })){ P.pul.pesagens++; return; }
+    var a=mexer(r); a.pesagens=a.pesagens||[]; a.pesagens.push({id:uid(),d:d,kg:kg,t:t||'rotina'}); P.cont.pesagens++;
+  });
+  /* sanidade */
+  var TS={vacina:'vacina',vermifugo:'vermifugo',tratamento:'tratamento',outro:'outro'}, mans=Array.from(S.manejos.values());
+  var jaTem=function(m){ return mans.concat(P.manejos).some(function(x){ return x.d===m.d&&x.tipo===m.tipo&&plK(x.produto)===plK(m.produto)&&x.alvo===m.alvo&&(m.alvo==='lote'?x.loteId===m.loteId:(x.animalIds||[])[0]===m.animalIds[0]); }); };
+  (tab.sanidade||[]).forEach(function(l){
+    var v=l.v, d=dataEm('Sanidade',l,v.d,'a data',true); if(d===null) return; if(d>h) return erro('Sanidade',l.n,'a data não pode ser no futuro.');
+    var tipo=plOp(v.tipo,TS); if(!tipo) return erro('Sanidade',l.n,(plTxt(v.tipo)?'tipo "'+plTxt(v.tipo)+'" não reconhecido':'falta o tipo')+'. Use Vacina, Vermífugo, Tratamento ou Outro.');
+    var prod=plTxt(v.produto); if(!prod) return erro('Sanidade',l.n,'falta o produto.');
+    var px=dataEm('Sanidade',l,v.proxima,'Próxima aplicação'); if(px===null) return; if(px&&px<=d) return erro('Sanidade',l.n,'a próxima aplicação precisa ser depois da data desta.');
+    var car=numEm('Sanidade',l,v.carencia,'Carência (dias)',3650); if(car===null) return;
+    var ln=plTxt(v.lote), bs=plTxt(v.brincos);
+    if(!ln&&!bs) return erro('Sanidade',l.n,'informe o Lote ou os Brincos.'); if(ln&&bs) return erro('Sanidade',l.n,'preencha só o Lote ou só os Brincos, não os dois.');
+    var base=function(alvo,lid,ids){ return {d:d,tipo:tipo,produto:prod,dose:plTxt(v.dose),alvo:alvo,loteId:lid,loteNome:lid?loteNomeDe[lid]||'':'',animalIds:ids,proxima:px,carencia:car===''?null:car,obs:plTxt(v.obs),resolvida:false,criado:agora}; };
+    if(ln){
+      var lid=loteDe[plK(ln)]; if(!lid) return erro('Sanidade',l.n,'o lote "'+ln+'" não existe no aplicativo nem na aba Lotes.');
+      var ids=ativos().filter(function(a){ return a.loteId===lid; }).map(function(a){ return a.id; }).concat(P.animais.filter(function(x){ return x.obj.loteId===lid; }).map(function(x){ return x.id; }));
+      if(!ids.length) return erro('Sanidade',l.n,'o lote "'+ln+'" não tem animais ativos.');
+      var m=base('lote',lid,ids); if(jaTem(m)){ P.pul.sanidade++; return; } P.manejos.push(m); P.cont.sanidade++;
+    } else {
+      var lista=bs.split(/[,;]+/).map(function(x){ return x.trim(); }).filter(Boolean), refs=[], ruim='';
+      lista.forEach(function(x){ var r=porBrinco[chaveBrinco(x)]; if(!r) ruim=ruim||x; else refs.push(r); });
+      if(ruim) return erro('Sanidade',l.n,'o brinco '+ruim+' não existe entre os animais ativos do aplicativo nem na aba Animais.');
+      refs.forEach(function(r){ var m=base('animal','',[r.id]); if(jaTem(m)){ P.pul.sanidade++; return; } P.manejos.push(m); P.cont.sanidade++; });
+    }
+  });
+  /* reprodução */
+  var EV={cobertura:'cobertura',inseminacao:'inseminacao',iatf:'inseminacao',diagnostico:'diagnostico',parto:'parto',perda:'perda',aborto:'perda'};
+  (tab.reproducao||[]).forEach(function(l){
+    var v=l.v, b=plTxt(v.brinco); if(!b) return erro('Reprodução',l.n,'falta o brinco da matriz.');
+    var r=porBrinco[chaveBrinco(b)]; if(!r) return erro('Reprodução',l.n,'o brinco '+b+' não existe entre os animais ativos do aplicativo nem na aba Animais.');
+    if(ver(r).sexo!=='F') return erro('Reprodução',l.n,'o brinco '+b+' é de um macho.');
+    var d=dataEm('Reprodução',l,v.d,'a data',true); if(d===null) return; if(d>h) return erro('Reprodução',l.n,'brinco '+b+': a data não pode ser no futuro.');
+    var tipo=plOp(v.evento,EV); if(!tipo) return erro('Reprodução',l.n,'brinco '+b+': '+(plTxt(v.evento)?'evento "'+plTxt(v.evento)+'" não reconhecido':'falta o evento')+'. Use Cobertura, Inseminação, Diagnóstico, Parto ou Perda.');
+    var e={id:uid(),d:d,tipo:tipo,obs:plTxt(v.obs)}, tr=plTxt(v.touro);
+    if(tipo==='cobertura'){ var rt=tr&&porBrinco[chaveBrinco(tr)]; if(rt&&ver(rt).sexo==='M'){ e.touroId=rt.id; e.touro=brTxt(ver(rt)); } else { e.touroId=''; e.touro=tr; } }
+    if(tipo==='inseminacao'){ var ia=plOp(v.iatf,{sim:true,s:true,nao:false,n:false}); if(ia===null) return erro('Reprodução',l.n,'brinco '+b+': IATF precisa ser Sim ou Não.'); e.touroId=''; e.touro=tr; if(ia===true||plN(plTxt(v.evento))==='iatf') e.iatf=true; }
+    if(tipo==='diagnostico'){ var rs=plOp(v.res,{prenhe:'prenhe',vazia:'vazia'}); if(!rs) return erro('Reprodução',l.n,'brinco '+b+': no diagnóstico, o Resultado precisa ser Prenhe ou Vazia.'); e.res=rs; }
+    if(tipo==='parto'){
+      var bz=plOp(v.bezerro,{vivo:'vivo',morto:'morto'}); if(bz===null) return erro('Reprodução',l.n,'brinco '+b+': Bezerro precisa ser Vivo ou Morto.');
+      if(bz==='morto') e.natimorto=true;
+      else { var bb=plTxt(v.brincoB); if(bb){ var rb=porBrinco[chaveBrinco(bb)]; if(!rb) return erro('Reprodução',l.n,'brinco '+b+': o bezerro de brinco '+bb+' não existe no aplicativo nem na aba Animais. Cadastre o bezerro na aba Animais, com o brinco da mãe.'); e.bezerroId=rb.id; } }
+    }
+    if((ver(r).repro||[]).some(function(x){ return x&&x.d===d&&x.tipo===tipo; })){ P.pul.repro++; return; }
+    var a=mexer(r); a.repro=a.repro||[]; a.repro.push(e);
+    if(tipo==='parto'&&a.fase!=='reproducao'){ a.hist=a.hist||[]; a.hist.push({d:d,tipo:'fase',de:a.fase,para:'reproducao'}); a.fase='reproducao'; }
+    P.cont.repro++;
+  });
+  P.cont.pastos=P.pastos.length; P.cont.lotes=P.lotes.length; P.cont.animais=P.animais.length;
+  if(P.animais.length>3000){ nErros++; erros.push('A planilha tem '+P.animais.length+' animais novos. O máximo por vez é 3000: divida em duas planilhas.'); }
+  return {erros:erros,nErros:nErros,plano:P};
+}
+/* ---------- gravar o que foi conferido ---------- */
+function plResumo(c,sufixo){
+  var t=[]; if(c.pastos) t.push(plural(c.pastos,'pasto')); if(c.lotes) t.push(plural(c.lotes,'lote')); if(c.animais) t.push(plural(c.animais,'animal','animais'));
+  if(c.pesagens) t.push(plural(c.pesagens,'pesagem','pesagens')); if(c.sanidade) t.push(plural(c.sanidade,'aplicação de sanidade','aplicações de sanidade')); if(c.repro) t.push(plural(c.repro,'evento de reprodução','eventos de reprodução'));
+  return t.length?t.join(', ')+(sufixo||''):'';
+}
+function plAplicar(P){
+  if(S.bkAndando) return; S.bkAndando=true; toast('Importando a planilha… não feche o aplicativo.'); agendar();
+  var mud=Object.keys(P.mud).map(function(id){ return {id:id,obj:P.mud[id],rot:String(P.mud[id].brinco||'')}; });
+  var mans=P.manejos.map(function(m){ return {id:novoId('manejos'),obj:m,rot:m.produto}; });
+  Promise.all([gravarVarios('pastos',P.pastos),gravarVarios('lotes',P.lotes),gravarVarios('animais',P.animais.concat(mud)),gravarVarios('manejos',mans)]).then(function(r){
+    S.bkAndando=false;
+    var falhas=r.reduce(function(s,x){ return s+(x?x.length:0); },0), fin=finAuto(P.animais.map(function(x){ return x.id; }));
+    S.bkMsg='Planilha importada: '+plResumo(P.cont)+'.'+(fin?' '+plural(fin,'compra lançada','compras lançadas')+' no Financeiro.':'')+(falhas?' '+plural(falhas,'registro não foi gravado','registros não foram gravados')+': importe a mesma planilha de novo, o que já entrou não duplica.':'');
+    if(!falhas) toast(S.bkMsg); agendar();
+  },function(){ S.bkAndando=false; S.bkMsg='A importação da planilha parou no meio. Confira a internet e importe a mesma planilha de novo: o que já entrou não duplica.'; toast(S.bkMsg,true); agendar(); });
+}
+function fPlanilha(r){
+  var li=function(l){ return '<ul>'+l.map(function(x){ return '<li>'+E(x)+'</li>'; }).join('')+'</ul>'; };
+  if(r.erros.length){
+    abrirForm({titulo:'A planilha tem '+(r.nErros===1?'1 erro':r.nErros+' erros'),sub:'Nada foi importado. Corrija na planilha e importe de novo.',html:li(r.erros)+(r.nErros>r.erros.length?'<p>E mais '+(r.nErros-r.erros.length)+'.</p>':''),campos:[],botao:'Fechar',aoSalvar:function(){}});
+    return;
+  }
+  var P=r.plano, novo=plResumo(P.cont), c=P.cont, p=P.pul, itens=[], fora=[];
+  if(c.pastos) itens.push(plural(c.pastos,'pasto novo','pastos novos')); if(c.lotes) itens.push(plural(c.lotes,'lote novo','lotes novos')); if(c.animais) itens.push(plural(c.animais,'animal novo','animais novos'));
+  if(c.pesagens) itens.push(plural(c.pesagens,'pesagem','pesagens')); if(c.sanidade) itens.push(plural(c.sanidade,'aplicação de sanidade','aplicações de sanidade')); if(c.repro) itens.push(plural(c.repro,'evento de reprodução','eventos de reprodução'));
+  if(p.animais) fora.push(plural(p.animais,'animal','animais')+' com brinco que já está no rebanho'); if(p.lotes) fora.push(plural(p.lotes,'lote')+' com nome que já existe'); if(p.pastos) fora.push(plural(p.pastos,'pasto')+' com nome que já existe');
+  if(p.pesagens) fora.push(plural(p.pesagens,'pesagem','pesagens')+' que já '+(p.pesagens===1?'está lançada':'estão lançadas')); if(p.sanidade) fora.push(plural(p.sanidade,'aplicação','aplicações')+' que já '+(p.sanidade===1?'está lançada':'estão lançadas')); if(p.repro) fora.push(plural(p.repro,'evento de reprodução','eventos de reprodução')+' que já '+(p.repro===1?'está lançado':'estão lançados'));
+  var foraH=fora.length?'<p><b>Fica de fora (já existe)</b></p>'+li(fora):'';
+  if(!novo){ abrirForm({titulo:'Nada novo na planilha',sub:'Tudo o que está na planilha já existe no aplicativo, ou as abas estão em branco.',html:foraH,campos:[],botao:'Fechar',aoSalvar:function(){}}); return; }
+  abrirForm({titulo:'Importar planilha',sub:'Confira o que vai entrar'+(nomeFazenda()?' em '+nomeFazenda():'')+'. Nada do que já existe é apagado ou trocado.',html:'<p><b>Vai entrar</b></p>'+li(itens)+foraH,campos:[],botao:'Importar',aoSalvar:function(){ plAplicar(P); }});
+}
+function plArquivo(arq){          // a pessoa escolheu a planilha preenchida
+  if(!podeEscrever()||S.bkAndando) return;
+  if(!/\.xlsx$/i.test(arq.name||'')){ toast('Escolha a planilha no formato .xlsx (Excel). Se ela estiver em .xls ou .csv, abra no Excel e use "Salvar como" .xlsx.',true); return; }
+  var fr=new FileReader();
+  fr.onerror=function(){ toast('Não foi possível ler o arquivo.',true); };
+  fr.onload=function(){
+    plLer(fr.result).then(function(folhas){ fPlanilha(plPlano(folhas)); },function(e){
+      toast(e&&e.message==='navegador'?'Este navegador é antigo e não consegue ler planilhas. Atualize o navegador ou use o Chrome.':'Este arquivo não é uma planilha do Excel (.xlsx) que o aplicativo consiga ler.',true); });
+  };
+  fr.readAsArrayBuffer(arq);
+}
+function plHTML(){
+  return '<p class="nota"><b>Planilha do Excel.</b> Exporte a fazenda aberta para consultar e guardar, ou baixe o modelo, preencha e importe para cadastrar muita coisa de uma vez (pastos, lotes, animais, pesagens, sanidade e reprodução). A importação só acrescenta: não apaga nem troca nada.</p>'+
+    '<div class="acoes"><button type="button" class="btn sec" data-a="pl-exportar">Exportar em Excel</button>'+
+    (podeEscrever()?'<button type="button" class="btn sec" data-a="pl-modelo">Baixar modelo</button><button type="button" class="btn sec" data-a="pl-importar"'+(S.bkAndando?' disabled':'')+'>Importar planilha</button>':'')+'</div>';
+}
+
 /* ===================== FINANCEIRO ===================== */
 /* Receitas e despesas da fazenda (só pecuária de corte). Só o dono da fazenda lê e grava: o banco recusa os demais.
    Cada lançamento: {tipo:'receita'|'despesa', d, valor, cat, desc, cc:''|'fase:<cat>'|'lote:<id>', pago, venc, dpago, forma, origem}.
@@ -2542,7 +2947,7 @@ function campoHTML(c){
 function abrirForm(cfg){
   FORM=cfg; var dlg=$('#form');
   dlg.innerHTML='<form id="f" novalidate><div class="d-topo"><h2>'+E(cfg.titulo)+'</h2><button type="button" class="btn sec min" data-a="fechar-form">Cancelar</button></div>'+
-    (cfg.sub?'<p class="f-sub">'+E(cfg.sub)+'</p>':'')+'<div class="campos">'+cfg.campos.map(campoHTML).join('')+'</div>'+
+    (cfg.sub?'<p class="f-sub">'+E(cfg.sub)+'</p>':'')+(cfg.html?'<div class="f-html">'+cfg.html+'</div>':'')+'<div class="campos">'+cfg.campos.map(campoHTML).join('')+'</div>'+
     '<p class="f-info" id="f-info" hidden></p><p class="f-erro" id="f-erro" role="alert" hidden></p>'+
     '<div class="f-pe"><button type="submit" class="btn">'+E(cfg.botao||'Salvar')+'</button>'+(cfg.perigo?'<button type="button" class="btn per" id="f-perigo" data-a="perigo-form">'+E(cfg.perigo.rot)+'</button>':'')+'</div></form>';
   if(!dlg.open) dlg.showModal();
@@ -3792,8 +4197,8 @@ function contaHTML(){
     '<button type="button" class="btn sec" data-a="senha">Trocar senha</button>'+btSair()+'</div></section>';
 }
 function localHTML(){
-  if(NUVEM) return contaHTML()+'<section><h2>Backup</h2>'+bkHTML()+'</section>';
-  return LOCAL?'<section><h2>Dados deste computador</h2><p class="nota">Nesta versão local os dados ficam guardados neste navegador e não se misturam com o aplicativo online. Exporte um backup de vez em quando.</p>'+(LOCAL.chars?'<p class="nota'+(LOCAL.chars>4200000?' alerta-txt':'')+'">Espaço usado neste navegador: '+nf(LOCAL.chars/1048576,2)+' MB de cerca de 5 MB.'+(LOCAL.chars>4200000?' Está perto do limite. Exporte um backup.':'')+'</p>':'')+bkHTML()+'</section>':'';
+  if(NUVEM) return contaHTML()+'<section><h2>Backup</h2>'+bkHTML()+plHTML()+'</section>';
+  return LOCAL?'<section><h2>Dados deste computador</h2><p class="nota">Nesta versão local os dados ficam guardados neste navegador e não se misturam com o aplicativo online. Exporte um backup de vez em quando.</p>'+(LOCAL.chars?'<p class="nota'+(LOCAL.chars>4200000?' alerta-txt':'')+'">Espaço usado neste navegador: '+nf(LOCAL.chars/1048576,2)+' MB de cerca de 5 MB.'+(LOCAL.chars>4200000?' Está perto do limite. Exporte um backup.':'')+'</p>':'')+bkHTML()+plHTML()+'</section>':'';
 }
 function vRelatorios(){
   var r=relAtual(), grupos=[];
@@ -3960,7 +4365,7 @@ function baixarRelatorio(fmt){
   var nome='SUPER@ '+r.nome.normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^A-Za-z0-9 ]/g,' ').replace(/\s+/g,' ').trim()+' '+hojeISO()+'.'+fmt;
   salvarArquivo(nome,fmt==='pdf'?gerarPDF(info):gerarXLSX(info),fmt==='pdf'?'application/pdf':'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
 }
-if(window.__TESTE) window.__rel={relGerar:relGerar,render:render,COLS:COLS,REL:REL,FREL:FREL,bkPlano:bkPlano,gerarPDF:gerarPDF,gerarXLSX:gerarXLSX,filtrosDe:filtrosDe,filtrosTxt:filtrosTxt,S:S,vistas:{inicio:vInicio,animais:vAnimais,lotes:vLotes,sanidade:vSanidade,cotacao:vCotacao,relatorios:vRelatorios},esperas:function(a,b){ ESPERA_LENTO=a; ESPERA_REDE=b; },chaveBrinco:chaveBrinco};
+if(window.__TESTE) window.__rel={relGerar:relGerar,render:render,COLS:COLS,REL:REL,FREL:FREL,bkPlano:bkPlano,gerarPDF:gerarPDF,gerarXLSX:gerarXLSX,filtrosDe:filtrosDe,filtrosTxt:filtrosTxt,S:S,vistas:{inicio:vInicio,animais:vAnimais,lotes:vLotes,sanidade:vSanidade,cotacao:vCotacao,relatorios:vRelatorios},esperas:function(a,b){ ESPERA_LENTO=a; ESPERA_REDE=b; },chaveBrinco:chaveBrinco,plLer:plLer,plPlano:plPlano,plXLSX:plXLSX,plModelo:plModelo,plDados:plDados,plAplicar:plAplicar,fPlanilha:fPlanilha,PL_ABAS:PL_ABAS};
 
 /* ===================== VÁRIOS ANIMAIS DE UMA VEZ ===================== */
 var MAX_VARIOS=500;
@@ -4130,6 +4535,9 @@ function acao(el){
     case 'rel-pdf': baixarRelatorio('pdf'); break;
     case 'rel-xlsx': baixarRelatorio('xlsx'); break;
     case 'exportar': fExportar(); break;
+    case 'pl-exportar': if(!tudoCarregado()){ toast('Aguarde o rebanho terminar de carregar.',true); break; } plExportar(); break;
+    case 'pl-modelo': salvarArquivo('SUPER_Modelo_para_importar.xlsx',plModelo(),PL_MIME); break;
+    case 'pl-importar': if(podeEscrever()&&!S.bkAndando){ if(!tudoCarregado()){ toast('Aguarde o rebanho terminar de carregar.',true); break; } var arqP=$('#arq-pl'); if(arqP) arqP.click(); } break;
     case 'importar': if(BK&&podeEscrever()&&!S.bkAndando){ var arq=$('#arq'); if(arq) arq.click(); } break;
     case 'sincronizar': if(NUVEM){ toast('Sincronizando…'); NUVEM.sincronizar().then(function(ok){ toast(ok?'Tudo sincronizado.':'Não foi possível sincronizar agora. O aplicativo tenta de novo sozinho.',!ok); }); } break;
     case 'reentrar': if(NUVEM) NUVEM.entrarDeNovo(); break;
@@ -4216,6 +4624,7 @@ document.addEventListener('change',function(ev){
     fr.onload=function(){ var lido=null; try{ lido=bkLer(String(fr.result)); }catch(e){ toast('Este arquivo não é um backup do SUPER@.',true); } t.value=''; if(lido) fImportar(lido); };
     fr.readAsText(t.files[0]); return;
   }
+  if(t.id==='arq-pl'&&t.files&&t.files[0]){ var pa=t.files[0]; t.value=''; plArquivo(pa); return; }
   if(FORM&&t.closest&&t.closest('#form')) condicionais();
 });
 document.addEventListener('submit',function(ev){ ev.preventDefault(); if(ev.target.id==='f') enviarForm(); });
