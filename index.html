@@ -1978,6 +1978,31 @@ function finDesfazerSaida(a){          // a saída foi desfeita: tira o animal d
   var x=clone(l); delete x.id; x.valor=arred(Math.max(0,l.valor-(s.valor||0)),2); x.origem={t:l.origem.t,ids:ids}; x.desc=finDescGrupo({t:l.origem.t,ids:ids,quem:s.comprador||''});
   if(x.valor>0) gravar('lancamentos',l.id,x,true); else apagar('lancamentos',l.id,true);
 }
+function finDesfazerCompra(a){          // a compra saiu deste lançamento (mudou de data, ficou sem valor ou o animal deixou de ser comprado)
+  var e=a.entrada, l=e&&e.fin&&ehDono()?S.lancamentos.get(e.fin):null; if(!l||!l.origem) return;
+  var ids=(l.origem.ids||[]).filter(function(i){ return i!==a.id; });
+  if(!ids.length){ apagar('lancamentos',l.id,true); return; }
+  var x=clone(l); delete x.id; x.valor=arred(Math.max(0,l.valor-(e.valor||0)),2); x.origem={t:l.origem.t,ids:ids}; x.desc=finDescGrupo({t:l.origem.t,ids:ids,quem:e.fornecedor||''});
+  if(x.valor>0) gravar('lancamentos',l.id,x,true); else apagar('lancamentos',l.id,true);
+}
+/* O dono mudou a compra no "Editar cadastro". nv = a compra nova, ou null se o animal deixou de ser comprado.
+   Devolve o que fica em entrada.fin: o mesmo lançamento (acertado no lugar), 'ignorado', ou '' (aí o lançamento novo nasce pelo finAuto).
+   Mesmo lançamento quando ele é só deste animal, ou quando a data não mudou (em compra de vários, só o valor é acertado). */
+function finCompraEditada(a,nv){
+  var e=a.entrada||{}, fin=e.fin||''; if(!fin) return '';
+  if(fin==='ignorado') return nv?'ignorado':'';
+  var l=ehDono()?S.lancamentos.get(fin):null; if(!l||!l.origem) return '';
+  var ids=l.origem.ids||[], so=ids.length===1&&ids[0]===a.id, vNovo=nv?(nv.valor||0):0;
+  if(!nv||!(vNovo>0)||(!so&&nv.d!==e.d)){ finDesfazerCompra(a); return ''; }
+  var descDe=function(q){ return finDescGrupo({t:'compra',ids:ids,quem:q}); }, x=clone(l); delete x.id;
+  x.valor=arred(Math.max(0,l.valor-(e.valor||0)+vNovo),2);
+  if(so){ if(x.dpago===x.d) x.dpago=nv.d; x.d=nv.d; }
+  if(l.desc===descDe(e.fornecedor||'')){          // a descrição ainda era a automática: acompanha o fornecedor (se todos os animais tiverem o mesmo)
+    var qs={}; ids.forEach(function(i){ var b=S.animais.get(i); qs[i===a.id?(nv.fornecedor||''):((b&&b.entrada&&b.entrada.fornecedor)||'')]=1; });
+    var k=Object.keys(qs); x.desc=descDe(k.length===1?k[0]:'');
+  }
+  gravar('lancamentos',l.id,x,true); return l.id;
+}
 function vEmBreve(v){
   var fin=v==='financeiro', itens=fin
     ?['Lançamento de receitas e despesas por categoria','Venda e compra de animais entrando direto do rebanho','Fluxo de caixa, custo da arroba produzida e resultado por lote']
@@ -2420,7 +2445,7 @@ function renderFicha(){
   var dados=L('Sexo',a.sexo==='M'?'Macho':'Fêmea')+(a.raca?L('Raça',E(a.raca)):'')+
     (a.nasc?L('Nascimento',fmtData(a.nasc)+' <small>'+E(idadeTxt(a.nasc,ativo?h0:((a.saida&&a.saida.d)||h0)))+'</small>'):'')+
     L('Lote',E(loteNome(a.loteId))+(lote?' <small>'+E([lote.pastoId?pastoNome(lote.pastoId):'','desde '+fmtData(loteDesdeAnimal(a))].filter(Boolean).join(' · '))+'</small>':''))+
-    L('Origem',a.origem==='comprado'?'Comprado'+(a.entrada&&a.entrada.d?' <small>'+fmtData(a.entrada.d)+'</small>':''):'Nascido na fazenda')+
+    L('Origem',a.origem==='comprado'?'Comprado'+(a.entrada&&(a.entrada.d||a.entrada.fornecedor)?' <small>'+E([a.entrada.d?fmtData(a.entrada.d):'',a.entrada.fornecedor?'de '+a.entrada.fornecedor:''].filter(Boolean).join(' · '))+'</small>':''):'Nascido na fazenda')+
     (a.origem!=='comprado'||mae?L('Mãe',mae?lk(mae):'<small>não informada</small>'):'')+
     (pai?L('Pai',lk(pai)):a.paiNome?L('Pai',E(a.paiNome)+' <small>de fora</small>'):'')+(a.obs?L('Observações',E(a.obs)):'');
 
@@ -2455,7 +2480,7 @@ function renderFicha(){
     var ant=null; for(var j=i+1;j<pes.length;j++){ if(diasEntre(pes[j].d,p.d)>0){ ant=pes[j]; break; } }
     var gg=ant?(p.kg-ant.kg)/diasEntre(ant.d,p.d):null, k='pes'+p.id;
     return '<div class="reg"><span class="d">'+fmtCurta(p.d)+'</span><span class="t"><b>'+nf(p.kg,1).replace(/,0$/,'')+' kg</b> <small>'+E(TIPO_P[p.t]||'')+(gg!=null?' · '+sinal(gg)+' kg/dia':'')+'</small></span>'+
-      (w?'<button type="button" class="mini'+(S.conf===k?' c':'')+'" data-a="apagar-pes" data-id="'+id+'" data-k="'+E(p.id)+'">'+(S.conf===k?'Confirmar':'Apagar')+'</button>':'')+'</div>';
+      (w?'<button type="button" class="mini" data-a="editar-pes" data-id="'+id+'" data-k="'+E(p.id)+'">Editar</button><button type="button" class="mini'+(S.conf===k?' c':'')+'" data-a="apagar-pes" data-id="'+id+'" data-k="'+E(p.id)+'">'+(S.conf===k?'Confirmar':'Apagar')+'</button>':'')+'</div>';
   }).join('')+'</div>';
   h+='</section>';
 
@@ -2599,7 +2624,9 @@ function fNovoAnimal(pre){
   }});
 }
 function fEditar(a){
-  var h=hojeISO();
+  var h=hojeISO(), e0=a.entrada&&a.entrada.tipo==='compra'?a.entrada:null, nIni=function(x){ return x>0?String(x).replace('.',','):''; };
+  var trava=!ehDono()&&!!(e0&&e0.fin&&e0.fin!=='ignorado');          // a compra já está no financeiro: só o dono muda a origem, a data e o valor
+  var comp=function(v){ return trava||v.origem==='comprado'; };
   abrirForm({titulo:'Editar cadastro',sub:categoria(a)+' '+brTxt(a),campos:[
     {id:'brinco',rot:'Brinco',valor:a.brinco||'',dica:'Se o animal perdeu o brinco, digite o número novo. O histórico continua o mesmo.'},
     {id:'nome',rot:'Nome',valor:a.nome||''},
@@ -2608,16 +2635,38 @@ function fEditar(a){
     {id:'nasc',rot:'Nascimento',tipo:'data',max:h,valor:a.nasc||''},
     {id:'mae',rot:'Mãe',tipo:'sel',valor:a.maeId||'',ops:opPais(function(x){return ehMatriz(x)&&x.id!==a.id;},'Não informada',a.maeId)},
     {id:'pai',rot:'Pai',tipo:'sel',valor:a.paiId||'',ops:opPais(function(x){return ehTouro(x)&&x.id!==a.id;},'Não informado',a.paiId)},
-    {id:'painome',rot:'Pai de fora (sêmen ou touro de outro criador)',valor:a.paiNome||'',se:function(v){ return !v.pai; }},
+    {id:'painome',rot:'Pai de fora (sêmen ou touro de outro criador)',valor:a.paiNome||'',se:function(v){ return !v.pai; }}
+  ].concat(trava?[]:[
+    {id:'origem',rot:'Origem',tipo:'seg',req:true,valor:a.origem==='comprado'?'comprado':'nascido',ops:[['nascido','Nascido na fazenda'],['comprado','Comprado']]},
+    {id:'dcompra',rot:'Data da compra',tipo:'data',req:true,max:h,valor:e0&&e0.d?e0.d:h,se:comp}
+  ],[
+    {id:'kgcompra',rot:'Peso na compra (kg)',tipo:'num',teto:1500,valor:e0?nIni(e0.kg):'',se:comp}
+  ],trava?[]:[
+    {id:'valor',rot:'Valor pago (R$)',tipo:'num',valor:e0?nIni(e0.valor):'',se:comp}
+  ],[
+    {id:'forn',rot:'Fornecedor',valor:e0?e0.fornecedor||'':'',se:comp,dica:trava?'A data e o valor desta compra já estão no financeiro; só o dono da fazenda altera.':'De quem o animal foi comprado.'},
     {id:'temp',rot:'Temperamento',tipo:'sel',ops:TEMP_OPS,valor:a.temp||''},
     {id:'obs',rot:'Observações',tipo:'area',valor:a.obs||''}
-  ],aoSalvar:function(v){
+  ]),aoSalvar:function(v){
     if(v.brinco&&ehAtivo(a)&&String(v.brinco).trim()!==String(a.brinco||'').trim()&&brincoEmUso(v.brinco,a.id)) return 'Já existe um animal ativo com o brinco '+brincoEmUso(v.brinco,a.id).brinco+'.';
+    var ehComp=trava||v.origem==='comprado', nv=ehComp?{tipo:'compra',d:trava?e0.d:v.dcompra,kg:v.kgcompra,valor:trava?e0.valor:v.valor,fornecedor:v.forn}:null, fin='', mudou=!e0;
+    if(e0){          // já era comprado: acerta o financeiro antes de gravar o animal
+      mudou=!nv||nv.d!==e0.d||(nv.valor||0)!==(e0.valor||0)||(nv.fornecedor||'')!==(e0.fornecedor||'');
+      fin=trava||!mudou?(e0.fin||''):finCompraEditada(a,nv);
+    }
+    if(nv&&fin) nv.fin=fin;
     mudaAnimal(a.id,function(x){
+      x.origem=ehComp?'comprado':'nascido';
+      if(nv){          // a pesagem da compra acompanha o peso e a data informados aqui
+        x.entrada=nv; x.pesagens=x.pesagens||[]; var pc=x.pesagens.filter(function(q){ return q.t==='compra'; })[0];
+        if(nv.kg>0){ if(pc){ pc.kg=nv.kg; pc.d=nv.d; } else x.pesagens.push({id:uid(),d:nv.d,kg:nv.kg,t:'compra'}); }
+        else if(pc) x.pesagens=x.pesagens.filter(function(q){ return q!==pc; });
+      } else if(e0||!x.entrada){ x.entrada={tipo:'nascimento',d:v.nasc}; x.pesagens=(x.pesagens||[]).filter(function(q){ return q.t!=='compra'; }); }
       if(String(x.brinco||'')!==v.brinco){ x.hist=x.hist||[]; x.hist.push({d:h,tipo:'brinco',de:x.brinco||'',para:v.brinco}); }
       x.brinco=v.brinco; x.nome=v.nome; x.sexo=v.sexo; x.raca=v.raca; x.nasc=v.nasc; x.maeId=v.mae; x.paiId=v.pai; x.paiNome=v.pai?'':v.painome; x.obs=v.obs; if(v.temp) x.temp=v.temp; else delete x.temp;
       if(x.entrada&&x.entrada.tipo==='nascimento') x.entrada.d=v.nasc;
     });
+    if(nv&&!nv.fin&&mudou) finAuto([a.id]);          // compra nova ou com data nova: o lançamento nasce junto (quando é o dono e há valor)
     toast('Cadastro atualizado.');
   },perigo:{rot:'Excluir cadastro',conf:'Confirmar: excluir o animal e todo o histórico',fn:function(){ apagar('animais',a.id); var d=$('#ficha'); if(d.open) d.close(); toast('Cadastro excluído.'); }}});
 }
@@ -2637,6 +2686,30 @@ function fPesar(a){
   },aoSalvar:function(v){
     mudaAnimal(a.id,function(x){ x.pesagens=x.pesagens||[]; var pp={id:uid(),d:v.d,kg:v.kg,t:v.t}; if(v.ecc) pp.ecc=Number(v.ecc); x.pesagens.push(pp); });
     toast('Pesagem salva.');
+  }});
+}
+/* Corrigir uma pesagem já lançada. A da compra e a da saída têm a data presa ao cadastro (compra) ou à saída; o peso delas acompanha. */
+function fEditarPesagem(a,pid){
+  var p=(a.pesagens||[]).filter(function(x){ return x&&x.id===pid; })[0]; if(!p) return;
+  var h=hojeISO(), presa=p.t==='compra'||p.t==='saida', tipos=[['rotina','Rotina'],['nascimento','Ao nascer']];
+  if(p.t&&p.t!=='rotina'&&p.t!=='nascimento') tipos.push([p.t,TIPO_P[p.t]||p.t]);
+  abrirForm({titulo:'Editar pesagem',sub:categoria(a)+' '+brTxt(a)+' · '+(TIPO_P[p.t]||'Pesagem')+' de '+fmtData(p.d),botao:'Salvar',campos:[
+    {id:'kg',rot:'Peso (kg)',tipo:'num',teto:1500,req:true,valor:String(p.kg).replace('.',','),dica:p.t==='compra'?'É o peso da compra. A data dela se muda em "Editar cadastro".':p.t==='saida'?'É o peso da saída. A data é a da saída.':''}
+  ].concat(presa?[]:[
+    {id:'d',rot:'Data',tipo:'data',req:true,valor:p.d,max:h},
+    {id:'t',rot:'Tipo',tipo:'sel',req:true,valor:p.t||'rotina',ops:tipos}
+  ],[
+    {id:'ecc',rot:'Condição corporal (ECC)',tipo:'sel',ops:ECC_OPS,valor:p.ecc?String(p.ecc):'',se:function(){ return ehMatriz(a); }}
+  ]),aoSalvar:function(v){
+    if(!(v.kg>0)) return 'Peso (kg): digite um número válido.';
+    mudaAnimal(a.id,function(x){
+      var q=(x.pesagens||[]).filter(function(z){ return z&&z.id===pid; })[0]; if(!q) return;
+      q.kg=v.kg; if(!presa){ q.d=v.d; q.t=v.t; }
+      if(ehMatriz(a)){ if(v.ecc) q.ecc=Number(v.ecc); else delete q.ecc; }
+      if(p.t==='compra'&&x.entrada&&x.entrada.tipo==='compra') x.entrada.kg=v.kg;
+      if(p.t==='saida'&&x.saida&&!x.saida.media) x.saida.kg=v.kg;
+    });
+    toast('Pesagem atualizada.');
   }});
 }
 function fSanidade(o){
@@ -4023,6 +4096,7 @@ function acao(el){
         finDesfazerSaida(an);
         mudaAnimal(id,function(x){ x.situacao='ativo'; x.saida=null; x.pesagens=(x.pesagens||[]).filter(function(p){return p.t!=='saida';}); x.hist=x.hist||[]; x.hist.push({d:hojeISO(),tipo:'retorno'}); });
         toast('Animal de volta ao rebanho.'); } break;
+    case 'editar-pes': if(an) fEditarPesagem(an,k); break;
     case 'apagar-pes': if(an&&conf('pes'+k)){ mudaAnimal(id,function(x){ x.pesagens=(x.pesagens||[]).filter(function(p){return p.id!==k;}); }); toast('Pesagem apagada.'); } break;
     case 'apagar-repro': if(an&&conf('rep'+k)){ mudaAnimal(id,function(x){ x.repro=(x.repro||[]).filter(function(e){return e.id!==k;}); }); toast('Evento apagado.'); } break;
     case 'apagar-manejo': if(conf('man'+id)){ apagar('manejos',id); toast('Aplicação apagada.'); } break;
