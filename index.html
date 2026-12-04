@@ -290,6 +290,9 @@ dialog.folha{width:100%;max-width:560px;max-height:94%;margin:auto auto 0;border
 .seg input:focus-visible+span{outline:3px solid var(--c-cria);outline-offset:2px}
 .f-sub{padding:12px 16px 0;color:var(--muted);font-size:.92rem}
 .f-html{padding:10px 16px 0}.f-html p{margin:8px 0 2px}.f-html ul{margin:2px 0 8px;padding-left:20px}.f-html li{margin:4px 0;overflow-wrap:anywhere}
+.rap{padding:14px 16px 0}.rap-c,.rap-l{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:4px 8px}.rap-c b{font-size:.92rem}.rap-l{margin-top:8px}
+.rap-l input{width:100%;min-height:48px;padding:10px 12px;border:1.5px solid var(--line);border-radius:6px;background:var(--surface);font-size:1.05rem}
+.rap-i{grid-column:1/-1;font-size:.82rem;color:var(--muted)}.rap-i:empty{display:none}.rap-i.e{color:var(--crit);font-weight:700}
 .f-info{margin:10px 16px 0;padding:9px 12px;border-left:4px solid var(--c-recria);background:var(--surface);font-weight:700}
 .f-erro{margin:10px 16px 0;padding:9px 12px;border-left:4px solid var(--crit);background:var(--surface);color:var(--crit);font-weight:700}
 .f-pe{display:flex;flex-wrap:wrap;gap:8px;padding:16px}
@@ -2967,7 +2970,7 @@ function campoHTML(c){
 function abrirForm(cfg){
   FORM=cfg; var dlg=$('#form');
   dlg.innerHTML='<form id="f" novalidate><div class="d-topo"><h2>'+E(cfg.titulo)+'</h2><button type="button" class="btn sec min" data-a="fechar-form">Cancelar</button></div>'+
-    (cfg.sub?'<p class="f-sub">'+E(cfg.sub)+'</p>':'')+(cfg.html?'<div class="f-html">'+cfg.html+'</div>':'')+'<div class="campos">'+cfg.campos.map(campoHTML).join('')+'</div>'+
+    (cfg.sub?'<p class="f-sub">'+E(cfg.sub)+'</p>':'')+(cfg.html?'<div class="f-html">'+cfg.html+'</div>':'')+'<div class="campos">'+cfg.campos.map(campoHTML).join('')+'</div>'+(cfg.depois||'')+
     '<p class="f-info" id="f-info" hidden></p><p class="f-erro" id="f-erro" role="alert" hidden></p>'+
     '<div class="f-pe"><button type="submit" class="btn">'+E(cfg.botao||'Salvar')+'</button>'+(cfg.perigo?'<button type="button" class="btn per" id="f-perigo" data-a="perigo-form">'+E(cfg.perigo.rot)+'</button>':'')+'</div></form>';
   if(!dlg.open) dlg.showModal();
@@ -3375,35 +3378,68 @@ function fMoverVarios(ids){
 }
 function achaBrinco(b){ var k=chaveBrinco(b); if(!k) return null; return ativos().filter(function(a){ return chaveBrinco(a.brinco)===k; })[0]||null; }
 function subRapida(est){
-  var t=est.n?plural(est.n,'animal pesado','animais pesados')+' agora'+(est.ultimo?' · último: '+est.ultimo:''):'';
-  if(est.falhou) return (t?t+' · ':'')+'ATENÇÃO: o peso do '+est.falhou+' não foi gravado.';
-  return t||'Digite o brinco e o peso. A cada registro, o próximo já fica pronto.';
+  var t=est.n?plural(est.n,'animal pesado','animais pesados')+' agora':'';
+  if(est.falhou) return (t?t+' · ':'')+'ATENÇÃO: não gravou o peso de: '+est.falhou+'.';
+  return (t?t+'. ':'')+'Digite o brinco e o peso de cada animal. Linha em branco não conta.';
+}
+var RAP_QTD=['3','5','10'];
+function rapQtd(){ var q='5'; try{ q=localStorage.getItem('sa-rap-qtd')||'5'; }catch(e){} return RAP_QTD.indexOf(q)>=0?q:'5'; }
+function rapLer(){ return Array.prototype.map.call(document.querySelectorAll('#rap-l .rap-l'),function(l){ return {el:l,b:l.querySelector('.pr-b').value.trim(),k:l.querySelector('.pr-k').value.trim()}; }); }
+function rapLinhas(n,vals){
+  var modo=soNumeros()?'numeric':'text', h='';
+  for(var i=0;i<n;i++){ var v=vals&&vals[i]||{b:'',k:''};
+    h+='<div class="rap-l"><input type="text" class="pr-b" inputmode="'+modo+'" autocomplete="off" aria-label="Brinco, linha '+(i+1)+'" value="'+E(v.b)+'"><input type="text" class="pr-k" inputmode="decimal" autocomplete="off" aria-label="Peso em kg, linha '+(i+1)+'" value="'+E(v.k)+'"><small class="rap-i"></small></div>'; }
+  return h;
+}
+function rapAjustar(n,d){          // acerta o número de linhas (sem perder o que já foi digitado) e mostra quem é cada brinco
+  var cx=$('#rap-l'); if(!cx) return; var ls=rapLer(), cheias=0;
+  ls.forEach(function(x,i){ if(x.b||x.k) cheias=i+1; });
+  var alvo=Math.max(n,cheias);
+  if(ls.length!==alvo){ cx.innerHTML=rapLinhas(alvo,ls); ls=rapLer(); }
+  var vistos={};
+  ls.forEach(function(x){
+    var s=x.el.querySelector('.rap-i'), t='', e=false, k=chaveBrinco(x.b);
+    if(x.b){ var a=achaBrinco(x.b);
+      if(!a){ t='Nenhum animal ativo com o brinco '+x.b+'.'; e=true; }
+      else if(vistos[k]){ t='Brinco repetido nesta lista.'; e=true; }
+      else { var g=calcGMD(a.pesagens), kg=num(x.k); t=categoria(a)+(g.ultimo?' · último '+nf(g.ultimo.kg,0)+' kg em '+fmtCurta(g.ultimo.d):' · sem pesagem');
+        if(kg>0&&g.ultimo&&d){ var dd=diasEntre(g.ultimo.d,d); if(dd>0) t+=' · '+sinal((kg-g.ultimo.kg)/dd)+' kg/dia'; } }
+      if(k) vistos[k]=1; }
+    s.textContent=t; s.className='rap-i'+(e?' e':'');
+  });
 }
 function fPesagemRapida(est){
-  est=est||{d:hojeISO(),n:0,ultimo:''}; var h=hojeISO();
-  abrirForm({rapida:true,estRap:est,titulo:'Pesagem rápida',sub:subRapida(est),botao:'Registrar e próximo',campos:[
+  est=est||{d:hojeISO(),n:0}; var h=hojeISO(), q=est.qtd||rapQtd();
+  abrirForm({rapida:true,estRap:est,titulo:'Pesagem rápida',sub:subRapida(est),botao:'Registrar e continuar',campos:[
     {id:'d',rot:'Data',tipo:'data',req:true,valor:est.d,max:h},
-    {id:'brinco',rot:'Brinco',req:true,modo:soNumeros()?'numeric':'text'},
-    {id:'kg',rot:'Peso (kg)',tipo:'num',teto:1500,req:true}
-  ],aoMudar:function(v){
-    if(!v.brinco) return ''; var a=achaBrinco(v.brinco);
-    if(!a) return 'Nenhum animal ativo com o brinco '+v.brinco+'.';
-    var g=calcGMD(a.pesagens), t=categoria(a)+' · '+loteNome(a.loteId)+(g.ultimo?' · último peso '+nf(g.ultimo.kg,0)+' kg em '+fmtCurta(g.ultimo.d):' · sem pesagem'), kg=num(v.kg);
-    if(kg>0&&g.ultimo&&v.d){ var dd=diasEntre(g.ultimo.d,v.d); if(dd>0) t+=' · ganho '+sinal((kg-g.ultimo.kg)/dd)+' kg/dia'; }
-    return t;
-  },aoSalvar:function(v){
-    var a=achaBrinco(v.brinco); if(!a) return 'Não há animal ativo com o brinco '+v.brinco+'.';
-    var g=calcGMD(a.pesagens);
-    var ult=brTxt(a)+' · '+nf(v.kg,1).replace(/,0$/,'')+' kg'+(g.ultimo&&diasEntre(g.ultimo.d,v.d)>0?' ('+sinal((v.kg-g.ultimo.kg)/diasEntre(g.ultimo.d,v.d))+' kg/dia)':'');
-    var prox={d:v.d,n:est.n+1,ultimo:ult};
-    mudaAnimal(a.id,function(x){ x.pesagens=x.pesagens||[]; x.pesagens.push({id:uid(),d:v.d,kg:v.kg,t:'rotina'}); }).then(function(ok){
-      if(ok) return;          // não gravou: sai da contagem e fica avisado na própria janela
-      prox.n=Math.max(0,prox.n-1); prox.ultimo=''; prox.falhou=brTxt(a);
+    {id:'qtd',rot:'Quantos por vez',tipo:'seg',req:true,valor:q,ops:RAP_QTD.map(function(x){ return [x,x]; })}
+  ],depois:'<div class="rap"><div class="rap-c" aria-hidden="true"><b>Brinco</b><b>Peso (kg)</b></div><div id="rap-l">'+rapLinhas(Number(q))+'</div></div>',
+  aoMudar:function(v){ rapAjustar(Number(v.qtd)||5,v.d); return ''; },
+  aoSalvar:function(v){
+    var ls=rapLer(), itens=[], vistos={}, erro='';
+    try{ localStorage.setItem('sa-rap-qtd',v.qtd); }catch(e){}
+    ls.forEach(function(x,i){
+      if(erro||(!x.b&&!x.k)) return; var L='Linha '+(i+1)+': ';
+      if(!x.b){ erro=L+'falta o brinco.'; return; }
+      if(!x.k){ erro=L+'falta o peso do brinco '+x.b+'.'; return; }
+      var kg=num(x.k); if(kg==null||isNaN(kg)||!(kg>0)){ erro=L+'peso inválido.'; return; }
+      if(kg>1500){ erro=L+nf(kg,kg%1?1:0)+' kg parece alto demais. Confira o peso.'; return; }
+      var a=achaBrinco(x.b); if(!a){ erro=L+'não há animal ativo com o brinco '+x.b+'.'; return; }
+      if(vistos[a.id]){ erro=L+'o brinco '+x.b+' está repetido na lista.'; return; }
+      vistos[a.id]=1; var o=clone(a); delete o.id; o.pesagens=o.pesagens||[]; o.pesagens.push({id:uid(),d:v.d,kg:kg,t:'rotina'});
+      itens.push({id:a.id,obj:o,rot:brTxt(a)});
+    });
+    if(erro) return erro;
+    if(!itens.length) return 'Digite o brinco e o peso de pelo menos um animal.';
+    var prox={d:v.d,n:est.n+itens.length,qtd:v.qtd};
+    gravarVarios('animais',itens).then(function(falhas){
+      if(!falhas||!falhas.length) return;          // algum não gravou: sai da contagem e fica avisado na própria janela
+      prox.n=Math.max(0,prox.n-falhas.length); prox.falhou=falhas.join(', ');
       if(FORM&&FORM.estRap===prox){ var sb=$('#form .f-sub'); if(sb) sb.textContent=subRapida(prox); }
     });
     fPesagemRapida(prox);
   }});
-  setTimeout(function(){ var e=document.getElementById('f-brinco'); if(e) e.focus(); },60);
+  setTimeout(function(){ var e=document.querySelector('#rap-l .pr-b'); if(e) e.focus(); },60);
 }
 function fSaida(a){
   var h=hojeISO(), car=carenciaAtiva(a.id,h), g=calcGMD(a.pesagens), V=function(v){return v.tipo==='venda'||v.tipo==='descarte';};
@@ -4650,7 +4686,9 @@ document.addEventListener('change',function(ev){
 document.addEventListener('submit',function(ev){ ev.preventDefault(); if(ev.target.id==='f') enviarForm(); });
 document.addEventListener('keydown',function(ev){
   if(ev.key==='Enter'&&ev.target.closest&&ev.target.closest('#cad')){ if(ev.target.id==='cad-novo'){ ev.preventDefault(); cadAdicionar(); } else if(ev.target.id==='cad-nome'&&S.cad){ ev.preventDefault(); cadRenomear(S.cad.edit); } return; }
-  if(ev.key==='Enter'&&ev.target.id==='f-brinco'&&FORM&&FORM.rapida){ ev.preventDefault(); var kgEl=$('#f-kg'); if(kgEl) kgEl.focus(); return; }
+  if(ev.key==='Enter'&&FORM&&FORM.rapida&&ev.target.closest&&ev.target.closest('.rap-l')){          // Enter anda: brinco → peso → brinco da linha de baixo; na última linha, registra
+    var rl=ev.target.closest('.rap-l'), px=ev.target.classList.contains('pr-b')?rl.querySelector('.pr-k'):(rl.nextElementSibling&&rl.nextElementSibling.querySelector('.pr-b'));
+    if(px){ ev.preventDefault(); px.focus(); } return; }
   if(ev.key==='Enter'&&ev.target.id==='q'){ var q=S.q.trim().toLowerCase(), l=ativos().filter(function(a){return String(a.brinco||'').toLowerCase()===q;}); if(q&&l.length!==1){ var t=acharQ(q); if(t.length===1) l=t; } if(q&&l.length===1){ ev.preventDefault(); abrirFicha(l[0].id); } }
 });
 $('#ficha').addEventListener('close',function(){ S.fichaId=''; S.conf=''; });
