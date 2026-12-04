@@ -185,6 +185,7 @@ button.linha:hover{background:color-mix(in srgb,var(--ink) 5%,transparent)}
 .btn.per{background:transparent;color:var(--crit);border-color:var(--crit)}
 .btn.min{min-height:40px;padding:0 12px;font-size:.92rem}
 .acoes{display:flex;flex-direction:row;flex-wrap:wrap;gap:8px}
+.ac-topo{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}.ac-topo .btn{min-height:46px;padding:4px 6px;font-size:.9rem;line-height:1.15;white-space:normal;text-align:center;justify-content:center}
 
 .lancar{background:var(--surface);border:1px solid var(--line);border-top:5px solid var(--tag);border-radius:6px;padding:12px 12px 14px}
 .lancar label{font:700 1.05rem/1.1 var(--f-display);letter-spacing:.07em;text-transform:uppercase}
@@ -2609,7 +2610,7 @@ function vAnimais(){
   var nSel=sel?Object.keys(sel).length:0, bts='';
   if(S.filtroLote) bts+='<button type="button" class="btn sec min" data-a="limpa-lote">Lote '+E(loteNome(S.filtroLote))+' · tirar filtro</button>';
   if(w&&!sel&&l.length) bts+='<button type="button" class="btn sec min" data-a="sel-ini">Selecionar animais</button>';
-  var h='<section><input id="busca" class="busca" type="search" autocomplete="off" placeholder="Buscar por brinco, nome ou raça" aria-label="Buscar animal" value="'+E(S.busca)+'">'+
+  var h=(w?'<section class="acoes ac-topo"><button type="button" class="btn" data-a="novo-animal">Novo animal</button><button type="button" class="btn sec" data-a="varios">Cadastrar vários</button><button type="button" class="btn sec" data-a="pesagem-rapida">Pesagem rápida</button></section>':'')+'<section><input id="busca" class="busca" type="search" autocomplete="off" placeholder="Buscar por brinco, nome ou raça" aria-label="Buscar animal" value="'+E(S.busca)+'">'+
     '<div class="filtros">'+FILTROS.map(function(f){ return '<button type="button" data-a="filtro" data-f="'+f[0]+'" class="'+(S.filtro===f[0]?'on':'')+'" aria-pressed="'+(S.filtro===f[0])+'">'+f[1]+(f[0]==='semlote'&&nSem?' ('+nf(nSem)+')':'')+'</button>'; }).join('')+'</div>'+
     (bts?'<div class="acoes">'+bts+'</div>':'')+'</section>';
   h+='<section><h2>Animais <span>'+plural(l.length,'cabeça')+'</span></h2>';
@@ -2625,7 +2626,6 @@ function vAnimais(){
     '<button type="button" class="btn sec min" data-a="sel-limpar">Limpar</button>'+
     '<button type="button" class="btn sec min" data-a="sel-fim">Concluir</button></div></div>';
   h+=(l.length?'<div class="lista">'+l.slice(0,300).map(function(a){ return linhaAnimal(a,!!sel); }).join('')+'</div>'+(l.length>300?'<p class="nota">Mostrando 300 de '+nf(l.length)+'. Use a busca para achar os demais.</p>':''):'<p class="vazio">Nenhum animal neste filtro.</p>')+'</section>';
-  if(w) h+='<section class="acoes"><button type="button" class="btn" data-a="novo-animal">Novo animal</button><button type="button" class="btn sec" data-a="varios">Cadastrar vários</button><button type="button" class="btn sec" data-a="pesagem-rapida">Pesagem rápida</button></section>';
   return h;
 }
 
